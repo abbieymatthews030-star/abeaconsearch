@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import { CALCULATION_RE, DOMAIN_RE, PLATE_RE } from '../query-patterns.js';
 import { isFunctionWord } from './relevance.js';
-import type { SearchAction, SearchIntent } from './types.js';
+import type { InvestigationOptions, SearchAction, SearchIntent } from './types.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+?[\d(][\d\s().-]{6,}\d$/;
@@ -147,7 +147,11 @@ function reorderedName(plain: string): string | null {
  * Person/company: exact quoted name → normalized name → reordered name → spelling variant.
  * Other intents stay on the normalized query, plus a quoted form when it adds something.
  */
-export function queryVariants(raw: string, intent: SearchIntent): string[] {
+export function queryVariants(
+  raw: string,
+  intent: SearchIntent,
+  investigation?: InvestigationOptions,
+): string[] {
   const plain = stripQuotes(raw);
   const out: string[] = [];
   const push = (value: string) => {
@@ -156,6 +160,28 @@ export function queryVariants(raw: string, intent: SearchIntent): string[] {
     if (out.some((existing) => existing.toLowerCase() === next.toLowerCase())) return;
     out.push(next);
   };
+
+  if (
+    investigation?.preferPrimarySources ||
+    investigation?.seekCounterEvidence ||
+    investigation?.searchArchives
+  ) {
+    push(
+      ['person', 'company', 'email', 'username', 'domain', 'ip'].includes(intent)
+        ? `"${plain}"`
+        : plain,
+    );
+    if (investigation.preferPrimarySources) {
+      push(`${plain} primary source original document official record`);
+    }
+    if (investigation.seekCounterEvidence) {
+      push(`${plain} counterevidence criticism opposing view alternative explanation`);
+    }
+    if (investigation.searchArchives) {
+      push(`${plain} archive historical record Internet Archive Wayback`);
+    }
+    return out;
+  }
 
   if (intent === 'person' || intent === 'company') {
     push(`"${plain}"`);

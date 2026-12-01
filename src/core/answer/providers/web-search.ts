@@ -156,6 +156,57 @@ export class SearxngProvider implements WebSearchProvider {
   }
 }
 
+/** Mojeek Search API — an independent web index. */
+export class MojeekSearchProvider implements WebSearchProvider {
+  readonly name = 'Mojeek';
+  private readonly apiKey?: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(apiKey: string | undefined, config: ProviderConfig) {
+    this.apiKey = apiKey?.trim() || undefined;
+    this.timeoutMs = config.timeoutMs;
+    this.fetchImpl = config.fetchImpl ?? fetch;
+  }
+
+  get configured(): boolean {
+    return Boolean(this.apiKey);
+  }
+
+  async search(query: string, limit: number, signal?: AbortSignal): Promise<WebResult[]> {
+    if (!this.apiKey) return [];
+    const url = new URL('https://api.mojeek.com/search');
+    url.searchParams.set('q', query);
+    url.searchParams.set('api_key', this.apiKey);
+    url.searchParams.set('t', String(Math.min(Math.max(limit, 1), 20)));
+    url.searchParams.set('fmt', 'json');
+    url.searchParams.set('dlen', '320');
+    const response = await fetchWithTimeout(url.toString(), {
+      headers: { accept: 'application/json', 'user-agent': DEFAULT_USER_AGENT },
+      timeoutMs: this.timeoutMs,
+      fetchImpl: this.fetchImpl,
+      parentSignal: signal,
+    });
+    if (!response.ok) throw new Error(`Mojeek returned HTTP ${response.status}`);
+    const body = (await response.json()) as {
+      response?: {
+        status?: string;
+        results?: Array<{ title?: string; url?: string; desc?: string }>;
+      };
+    };
+    const status = body.response?.status;
+    if (status && !/^ok$/i.test(status)) throw new Error(`Mojeek returned ${status}`);
+    return (body.response?.results ?? [])
+      .filter((hit): hit is { title?: string; url: string; desc?: string } => Boolean(hit.url))
+      .slice(0, limit)
+      .map((hit) => ({
+        title: stripTags(hit.title ?? hit.url),
+        url: hit.url,
+        snippet: hit.desc ? stripTags(hit.desc) : undefined,
+      }));
+  }
+}
+
 /** DuckDuckGo HTML search blocks non-browser UAs; keep this override local to DDG. */
 const DUCKDUCKGO_BROWSER_UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
@@ -371,6 +422,7 @@ export function describeWebProviders(
   const brave = new BraveSearchProvider(config.braveApiKey, providerConfig);
   const tavily = new TavilySearchProvider(config.tavilyApiKey, providerConfig);
   const searxng = new SearxngProvider(config.searxngUrl, providerConfig);
+  const mojeek = new MojeekSearchProvider(config.mojeekApiKey, providerConfig);
   const keyless = config.keylessWebSearch !== false;
   const duckduckgo = new DuckDuckGoProvider(providerConfig);
   const wikipedia = new WikipediaProvider(providerConfig);
@@ -396,6 +448,13 @@ export function describeWebProviders(
       label: 'SearXNG',
       missingEnv: ['SEARXNG_URL'],
       provider: searxng.configured ? searxng : null,
+      tier: 'fast',
+    },
+    {
+      id: 'mojeek',
+      label: 'Mojeek',
+      missingEnv: ['MOJEEK_API_KEY'],
+      provider: mojeek.configured ? mojeek : null,
       tier: 'fast',
     },
     {

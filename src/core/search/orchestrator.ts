@@ -17,6 +17,7 @@ import {
 } from './relevance.js';
 import type {
   DisplayHit,
+  InvestigationOptions,
   SearchDiagnostic,
   SearchEnvelope,
   SearchOutcome,
@@ -41,6 +42,8 @@ export interface RunSearchOptions {
    * local index already matched a general query.
    */
   web?: WebMode;
+  /** Optional query expansions for focused evidence discovery. */
+  investigation?: InvestigationOptions;
   /** Test override. When set, these backends are used instead of the configured providers. */
   backends?: WebBackend[];
   signal?: AbortSignal;
@@ -145,7 +148,6 @@ function indexHits(
           search.q,
           doc.title,
           plainSnippet || doc.body.slice(0, BODY_SCORE_SLICE),
-          domain,
           assessment.helpFactor,
         ),
         tags: doc.tags,
@@ -248,6 +250,7 @@ function synthesisFor(query: string, results: Ranked[]): SynthesisState {
 async function runTieredWebSearch(options: {
   backends: WebBackend[];
   query: string;
+  investigation?: InvestigationOptions;
   intent: ReturnType<typeof detectIntent>;
   limit: number;
   signal?: AbortSignal;
@@ -260,6 +263,7 @@ async function runTieredWebSearch(options: {
   return fanOutWebSearch({
     backends: options.backends,
     query: options.query,
+    investigation: options.investigation,
     intent: options.intent,
     limit: options.limit,
     signal: options.signal,
@@ -324,16 +328,14 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
   const local = filteredLocalResponse({ ...options.search, q: query }, rawLocal, localRanked);
 
   const webMode = webModeOf(options);
-  const shouldWeb =
-    webMode !== 'off' &&
-    query.trim().length > 0 &&
-    WEB_INTENTS.has(intent);
+  const shouldWeb = webMode !== 'off' && query.trim().length > 0 && WEB_INTENTS.has(intent);
 
   const specs = options.backends ?? describeWebProviders(options.config);
   const fan = shouldWeb
     ? await runTieredWebSearch({
         backends: specs,
         query,
+        investigation: options.investigation,
         intent,
         limit: Math.max(options.search.limit, WEB_MIN_LIMIT),
         signal: options.signal,
@@ -373,7 +375,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
         domain,
         origin: 'web' as const,
         provider: result.provider,
-        score: scoreMatch(stripQuotes(query), result.title, snippet, domain, 1),
+        score: scoreMatch(stripQuotes(query), result.title, snippet),
         tags: [],
       },
       plainTitle: result.title,

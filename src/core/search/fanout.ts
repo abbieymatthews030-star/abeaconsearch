@@ -1,7 +1,7 @@
 import type { WebResult, WebSearchProvider } from '../answer/providers/web-search.js';
 import { queryVariants } from './intent.js';
 import { webHitIsRelevant } from './relevance.js';
-import type { SearchDiagnostic, SearchIntent } from './types.js';
+import type { InvestigationOptions, SearchDiagnostic, SearchIntent } from './types.js';
 
 export interface WebBackend {
   id: string;
@@ -59,6 +59,7 @@ export async function fanOutWebSearch(options: {
   backends: WebBackend[];
   query: string;
   intent: SearchIntent;
+  investigation?: InvestigationOptions;
   limit: number;
   signal?: AbortSignal;
   /** `strict` drops hits that do not share query tokens. `off` keeps every URL (used when a later fetch scores the page body). */
@@ -66,7 +67,7 @@ export async function fanOutWebSearch(options: {
   /** Overall wait for this fan-out. Omit to wait until every backend settles. */
   budgetMs?: number;
 }): Promise<FanOutResult> {
-  const variants = queryVariants(options.query, options.intent);
+  const variants = queryVariants(options.query, options.intent, options.investigation);
   const active = options.backends.filter((backend) => backend.provider);
   const idle = options.backends.filter((backend) => !backend.provider);
 

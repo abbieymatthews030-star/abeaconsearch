@@ -361,6 +361,9 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
     const universalQuerySchema = searchQuerySchema.extend({
       web: webModeSchema,
       tor: booleanParam(false),
+      preferPrimarySources: booleanParam(false),
+      seekCounterEvidence: booleanParam(false),
+      searchArchives: booleanParam(false),
     });
 
     // --- Universal query ------------------------------------------------------
@@ -375,6 +378,12 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         return runTorQuery(ctx, query.q, query.limit, query.offset);
       }
       const classified = classifyQuery(query.q);
+      const investigation = {
+        preferPrimarySources: query.preferPrimarySources,
+        seekCounterEvidence: query.seekCounterEvidence,
+        searchArchives: query.searchArchives,
+      };
+      const hasInvestigationOption = Object.values(investigation).some(Boolean);
 
       // Plate primary may upsert into the index — keep that after search so
       // this response never races a half-written plate-check document. Other
@@ -385,6 +394,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         engine,
         config: config.answer,
         web: query.web,
+        investigation: hasInvestigationOption ? investigation : undefined,
       });
       if (classified.kind === 'plate') {
         const envelope = await searchPromise;

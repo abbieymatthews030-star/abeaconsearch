@@ -69,10 +69,11 @@ export interface AnswerConfig {
   openaiBaseUrl: string;
   openaiModel?: string;
   /** Which web-search provider to use, if any. */
-  webSearch?: 'brave' | 'tavily' | 'searxng';
+  webSearch?: 'brave' | 'tavily' | 'searxng' | 'mojeek';
   braveApiKey?: string;
   tavilyApiKey?: string;
   searxngUrl?: string;
+  mojeekApiKey?: string;
   /** Maximum number of sources gathered per answer. */
   maxSources: number;
   /** Per-request timeout for fetching a source page / web search (ms). */
@@ -93,10 +94,11 @@ export interface AnswerConfig {
   /** Strip common tracking query params (utm_*, fbclid, ...) from web-search result URLs. */
   stripTrackingParams: boolean;
   /**
-   * Keyless web search (DuckDuckGo, Wikipedia, OpenAlex, Crossref, arXiv,
-   * Europe PMC, Wikidata, Internet Archive, Open Library, DOAJ, Library of
-   * Congress, Project Gutenberg). On outside tests so a normal query can reach
-   * the web without an API key. Set BEACON_KEYLESS_WEB_SEARCH=0 to disable.
+   * Keyless web search (DuckDuckGo, Wikipedia, OpenAlex, Semantic Scholar,
+   * Crossref, arXiv, Europe PMC, Wikidata, Internet Archive, Open Library,
+   * DOAJ, Library of Congress, Project Gutenberg). On outside tests so a
+   * normal query can reach the web without an API key. Set
+   * BEACON_KEYLESS_WEB_SEARCH=0 to disable.
    */
   keylessWebSearch: boolean;
 }
@@ -169,7 +171,7 @@ export interface ConfigOverrides extends Partial<
   tor?: Partial<TorConfig>;
 }
 
-const WEB_SEARCH_PROVIDERS = ['brave', 'tavily', 'searxng'] as const;
+const WEB_SEARCH_PROVIDERS = ['brave', 'tavily', 'searxng', 'mojeek'] as const;
 
 function readWebSearchProvider(): AnswerConfig['webSearch'] {
   const raw = readOptional('ANSWER_WEB_SEARCH')?.toLowerCase();
@@ -244,6 +246,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
       braveApiKey: readOptional('BRAVE_SEARCH_API_KEY'),
       tavilyApiKey: readOptional('TAVILY_API_KEY'),
       searxngUrl: readOptional('SEARXNG_URL'),
+      mojeekApiKey: readOptional('MOJEEK_API_KEY'),
       maxSources: readInt('BEACON_ANSWER_MAX_SOURCES', 8),
       fetchTimeoutMs: readInt('BEACON_ANSWER_FETCH_TIMEOUT_MS', DEFAULT_LOOKUP_TIMEOUT_MS),
       searchBudgetMs: readInt('BEACON_SEARCH_BUDGET_MS', DEFAULT_SEARCH_BUDGET_MS),

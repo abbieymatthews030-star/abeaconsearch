@@ -15,9 +15,9 @@ export function isFunctionWord(token: string): boolean {
 
 export function significantTokens(query: string): string[] {
   const stripped = query.replace(/["“”]/g, ' ');
-  return [...new Set(tokenize(stripped))].filter(
-    (token) => token.length > 2 && !STOPWORDS.has(token),
-  );
+  const tokens = [...new Set(tokenize(stripped))];
+  const contentTokens = tokens.filter((token) => !STOPWORDS.has(token));
+  return contentTokens.length > 0 ? contentTokens : tokens;
 }
 
 export function levenshtein(a: string, b: string): number {
@@ -80,15 +80,48 @@ function tokenHit(
   return null;
 }
 
-function tokenMatch(term: string, hayTokens: string[], hay: string): boolean {
-  if (hay.includes(term)) return true;
-  return hayTokens.some(
-    (candidate) =>
-      (term.length >= 3 &&
-        candidate.length >= 3 &&
-        (candidate.startsWith(term) || term.startsWith(candidate))) ||
-      isCloseSpelling(term, candidate),
+function tokenMatch(term: string, hayTokens: string[]): number {
+  if (hayTokens.includes(term)) return 1;
+  for (const candidate of hayTokens) {
+    if (
+      term.length >= 3 &&
+      candidate.length >= 3 &&
+      (candidate.startsWith(term) || term.startsWith(candidate))
+    ) {
+      return 0.7;
+    }
+    if (isCloseSpelling(term, candidate)) return 0.45;
+  }
+  return 0;
+}
+
+function containsPhrase(phrase: string[], field: string[]): boolean {
+  if (phrase.length === 0 || phrase.length > field.length) return false;
+  return field.some(
+    (_, start) =>
+      start + phrase.length <= field.length &&
+      phrase.every((term, offset) => field[start + offset] === term),
   );
+}
+
+function orderedProximity(phrase: string[], field: string[]): number {
+  if (phrase.length < 2) return 0;
+  let fewestExtraTerms = Infinity;
+  for (let start = 0; start < field.length; start++) {
+    if (field[start] !== phrase[0]) continue;
+    let cursor = start + 1;
+    let matched = true;
+    for (let i = 1; i < phrase.length; i++) {
+      while (cursor < field.length && field[cursor] !== phrase[i]) cursor++;
+      if (cursor === field.length) {
+        matched = false;
+        break;
+      }
+      cursor++;
+    }
+    if (matched) fewestExtraTerms = Math.min(fewestExtraTerms, cursor - start - phrase.length);
+  }
+  return Number.isFinite(fewestExtraTerms) ? 1 / (1 + fewestExtraTerms) : 0;
 }
 
 export function assessLocalHit(
@@ -165,60 +198,24 @@ export function domainOf(url: string | undefined): string | undefined {
   }
 }
 
-function domainQuality(domain: string | undefined): number {
-  if (!domain) return 0.15;
-  if (
-    domain.endsWith('.gov') ||
-    domain.endsWith('.gov.uk') ||
-    domain.endsWith('.edu') ||
-    domain.endsWith('.ac.uk')
-  ) {
-    return 1.3;
-  }
-  if (domain === 'wikipedia.org' || domain.endsWith('.wikipedia.org')) return 1.15;
-  if (
-    [
-      'bbc.co.uk',
-      'bbc.com',
-      'reuters.com',
-      'apnews.com',
-      'github.com',
-      'nytimes.com',
-      'theguardian.com',
-    ].includes(domain)
-  ) {
-    return 0.9;
-  }
-  return 0.45;
-}
-
-/** Rank a hit from phrase, title, snippet coverage, and source quality — not raw term frequency. */
-export function scoreMatch(
-  query: string,
-  title: string,
-  text: string,
-  domain: string | undefined,
-  helpFactor = 1,
-): number {
+/** Rank by query-to-content match, without publisher or domain reputation priors. */
+export function scoreMatch(query: string, title: string, text: string, helpFactor = 1): number {
   const tokens = significantTokens(query);
-  const phrase = tokens.join(' ');
-  const titleL = title.toLowerCase();
-  const textL = text.toLowerCase();
+  const titleTokens = tokenize(title);
+  const textTokens = tokenize(text);
   let score = 0;
-  if (phrase && titleL.includes(phrase)) score += 5;
-  if (phrase && textL.includes(phrase)) score += 3;
+  if (containsPhrase(tokens, titleTokens)) score += 5;
+  if (containsPhrase(tokens, textTokens)) score += 2.5;
   if (tokens.length > 0) {
-    const titleTokens = tokenize(titleL);
-    const textTokens = tokenize(textL);
-    const titleHits =
-      tokens.filter((term) => tokenMatch(term, titleTokens, titleL)).length / tokens.length;
-    const textHits =
-      tokens.filter((term) => tokenMatch(term, textTokens, textL)).length / tokens.length;
-    score += titleHits * 2;
-    score += textHits * 1.2;
-    if (titleHits === 1) score += 0.4;
+    const titleCoverage =
+      tokens.reduce((total, term) => total + tokenMatch(term, titleTokens), 0) / tokens.length;
+    const textCoverage =
+      tokens.reduce((total, term) => total + tokenMatch(term, textTokens), 0) / tokens.length;
+    score += titleCoverage * 3;
+    score += textCoverage * 1.5;
+    score += orderedProximity(tokens, titleTokens) * 1.2;
+    score += orderedProximity(tokens, textTokens) * 0.6;
   }
-  score += domainQuality(domain);
   return Number((score * helpFactor).toFixed(4));
 }
 
@@ -232,7 +229,7 @@ export function webHitIsRelevant(
   const hayTokens = tokenize(hay);
   const covers = (tokens: string[]) => {
     if (tokens.length === 0) return 0;
-    return tokens.filter((term) => tokenMatch(term, hayTokens, hay)).length / tokens.length;
+    return tokens.filter((term) => tokenMatch(term, hayTokens) > 0).length / tokens.length;
   };
   const originalTokens = significantTokens(original);
   const variantTokens = significantTokens(variant);

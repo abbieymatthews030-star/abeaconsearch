@@ -123,6 +123,20 @@ describe('HTTP API', () => {
     expect(missing).toContain('BRAVE_SEARCH_API_KEY');
     expect(missing).toContain('TAVILY_API_KEY');
     expect(missing).toContain('SEARXNG_URL');
+    expect(missing).toContain('MOJEEK_API_KEY');
+  });
+
+  it('accepts investigative search controls on the universal query endpoint', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/query?q=research&web=off&preferPrimarySources=true&seekCounterEvidence=true&searchArchives=true',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      query: 'research',
+      outcome: 'empty',
+    });
   });
 
   it('weaves an answer from the local index and cites its sources', async () => {

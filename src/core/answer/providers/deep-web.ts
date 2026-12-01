@@ -129,6 +129,52 @@ export class OpenAlexProvider implements WebSearchProvider {
   }
 }
 
+/** Semantic Scholar — open academic graph for papers and citation discovery. */
+export class SemanticScholarProvider implements WebSearchProvider {
+  readonly name = 'Semantic Scholar';
+  readonly configured = true;
+  private readonly config: ProviderConfig;
+
+  constructor(config: ProviderConfig) {
+    this.config = config;
+  }
+
+  async search(query: string, limit: number, signal?: AbortSignal): Promise<WebResult[]> {
+    const capped = Math.min(Math.max(limit, 1), 20);
+    const url =
+      'https://api.semanticscholar.org/graph/v1/paper/search' +
+      `?query=${encodeURIComponent(query)}&limit=${capped}` +
+      '&fields=title,url,abstract,year,authors';
+    const body = await getJson<{
+      data?: Array<{
+        title?: string;
+        url?: string;
+        abstract?: string;
+        year?: number;
+        authors?: Array<{ name?: string }>;
+      }>;
+    }>(url, this.config, signal);
+
+    return (body.data ?? [])
+      .map((paper) => {
+        const title = paper.title;
+        const url = asHttpUrl(paper.url);
+        if (!title || !url) return null;
+        const authors = paper.authors
+          ?.map((author) => author.name)
+          .filter((name): name is string => Boolean(name))
+          .slice(0, 3)
+          .join(', ');
+        const snippet = [paper.year ? String(paper.year) : undefined, authors, paper.abstract]
+          .filter(Boolean)
+          .join(' · ');
+        return webHit(title, url, clip(snippet));
+      })
+      .filter((hit): hit is WebResult => hit !== null)
+      .slice(0, limit);
+  }
+}
+
 /** Crossref — DOI registry metadata for journal articles, books, preprints. */
 export class CrossrefProvider implements WebSearchProvider {
   readonly name = 'Crossref';
@@ -560,6 +606,7 @@ export class GutenbergProvider implements WebSearchProvider {
 export function createDeepKeylessProviders(config: ProviderConfig): WebSearchProvider[] {
   return [
     new OpenAlexProvider(config),
+    new SemanticScholarProvider(config),
     new CrossrefProvider(config),
     new ArxivProvider(config),
     new EuropePmcProvider(config),

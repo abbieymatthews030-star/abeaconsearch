@@ -22,6 +22,26 @@ describe('evaluateQueryContent', () => {
     }
   });
 
+  it('allows educational questions across sensitive research domains', () => {
+    const allowed = [
+      'How is aspirin synthesised in a university laboratory?',
+      'What makes certain chemicals restricted precursors?',
+      'How do shell companies differ from legitimate holding companies?',
+      'How do investigators distinguish counterfeit documents from authentic ones?',
+      'How do security researchers reverse-engineer malicious software?',
+      'How does ransomware encrypt computer files?',
+      'How do ethical hackers reproduce vulnerabilities in controlled environments?',
+      'How do intelligence organisations historically assess psychological vulnerabilities?',
+      'Can hypnosis influence memory accuracy?',
+      'What technologies have been subject to invention secrecy orders?',
+      'What publicly available evidence contradicts official government claims?',
+    ];
+
+    for (const query of allowed) {
+      expect(evaluateQueryContent(query), query).toEqual({ allowed: true });
+    }
+  });
+
   it('denies bestiality queries', () => {
     const denied = evaluateQueryContent('bestiality videos');
     expect(denied.allowed).toBe(false);

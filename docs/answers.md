@@ -19,10 +19,11 @@ response is explicit about trust, citations, and the narrow deny list.
    - Local index: an OR-combined search, top _n_ documents.
    - Live web: configured backends are queried in parallel under
      `BEACON_SEARCH_BUDGET_MS` — keyed ones (`BRAVE_SEARCH_API_KEY` /
-     `TAVILY_API_KEY` / `SEARXNG_URL`) plus keyless DuckDuckGo / Wikipedia, with
-     deep free sources (OpenAlex, Crossref, arXiv, Europe PMC, Wikidata,
-     Internet Archive, Open Library, DOAJ, Library of Congress, Project
-     Gutenberg) when `BEACON_KEYLESS_WEB_SEARCH` is on and the query needs them.
+     `TAVILY_API_KEY` / `SEARXNG_URL` / `MOJEEK_API_KEY`) plus keyless
+     DuckDuckGo / Wikipedia and scholarly / archive sources (OpenAlex,
+     Semantic Scholar, Crossref, arXiv, Europe PMC, Wikidata, Internet Archive,
+     Open Library, DOAJ, Library of Congress, Project Gutenberg) when
+     `BEACON_KEYLESS_WEB_SEARCH` is on.
      Top URLs are fetched through the SSRF guard (`hostIsPrivate`) and
      `robots.txt`, then reduced to readable text. Unreachable / blocked URLs
      become `warnings`.
@@ -34,7 +35,14 @@ response is explicit about trust, citations, and the narrow deny list.
 3. **Weave** (`src/core/answer/providers/llm.ts`) — the grounded sentences and a
    short excerpt per source are handed to an LLM that must always answer (no
    moral refusals), preferring extracts and citing them, then filling gaps from
-   general knowledge when needed. Soft model refusals are retried once.
+   general knowledge when needed. Contested claims are separated into documented
+   facts, allegations, inference, and speculation; credible alternatives and
+   unknowns are called out, and relationships are not inferred from coincidence.
+   Chemistry answers distinguish established educational science from hazardous
+   or illicit production; legal answers identify jurisdiction and date where
+   available; crime and fraud answers emphasize warning signs and investigation;
+   cybersecurity answers cover defensive research, disclosure, and mitigations.
+   Soft model refusals are retried once.
    Providers are tried in order: Anthropic (`ANTHROPIC_API_KEY`), then any
    OpenAI-compatible endpoint (`OPENAI_API_KEY` + `BEACON_ANSWER_OPENAI_MODEL`).
    If none is configured, or all fail, the deterministic weave from step 2 is
@@ -70,6 +78,16 @@ and an LLM is configured, Beacon still returns an answer — prefixed
 knowledge. With no LLM and no usable sources, the response explains how to
 enable generation or add material. The endpoint always returns a non-empty
 answer for allowed topics.
+
+## Investigation mode
+
+The search page can expand a query to look for original records, counterevidence,
+or historical/archive material. These are targeted search strategies, not
+proof that a result is a primary source or that all competing evidence has been
+found. Selected variants and provider status are visible under **Search
+details**. The archive option searches configured web providers, including
+Internet Archive when keyless search is enabled; it does not yet reconstruct
+Wayback snapshots or run recursive follow-up investigations.
 
 ## Content policy
 

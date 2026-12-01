@@ -12,11 +12,11 @@ import {
   type EntityMatchType,
   type HealthResponse,
   type IpPrimary,
+  type InvestigationOptions,
   type PlateCheck,
   type PrimaryResult,
   type ProviderStatus,
   type QueryKind,
-  type SearchAction,
   type SearchSort,
   type SettingsEntry,
   type TorStatusResponse,
@@ -664,13 +664,6 @@ export function App(): JSX.Element {
   );
 }
 
-const SORT_OPTIONS: Array<[SearchSort, string]> = [
-  ['relevance', 'relevance'],
-  ['newest', 'newest'],
-  ['oldest', 'oldest'],
-  ['title', 'title a–z'],
-];
-
 function SearchView({
   input,
   recentQueries,
@@ -697,8 +690,6 @@ function SearchView({
   const resultsPerPage = Number(clientSettings.values.resultsPerPage) || DEFAULT_PAGE_SIZE;
   const openInNewTab = clientSettings.values.openInNewTab !== false;
   const showSnippets = clientSettings.values.showSnippets !== false;
-  const showResultMeta = clientSettings.values.showResultMeta !== false;
-  const showResultTags = clientSettings.values.showResultTags !== false;
   const showSuggestions = clientSettings.values.showSuggestions !== false;
   const searchMode = String(clientSettings.values.searchMode ?? 'balanced');
   const fuzzy = clientSettings.values.fuzzy !== false;
@@ -710,16 +701,17 @@ function SearchView({
   const citationsVisible = clientSettings.values.citationsVisible !== false;
   const region = clientSettings.values.region;
   const freshness = clientSettings.values.freshness === true;
+  const sort: SearchSort = freshness ? 'newest' : 'relevance';
 
-  const [activeTags, setActiveTags] = useState<string[]>([]);
-  const [activeSource, setActiveSource] = useState<string | undefined>();
-  const [sort, setSort] = useState<SearchSort>(freshness ? 'newest' : 'relevance');
-  const [forceWeb, setForceWeb] = useState(false);
   const [page, setPage] = useState(0);
+  const [investigation, setInvestigation] = useState<InvestigationOptions>({
+    preferPrimarySources: false,
+    seekCounterEvidence: false,
+    searchArchives: false,
+  });
   const [result, setResult] = useState<UniversalQueryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const debouncedQuery = useDebounced(input, 400);
   const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
   const query = submittedQuery === input.trim() ? submittedQuery : debouncedQuery;
@@ -754,10 +746,6 @@ function SearchView({
   const [answerError, setAnswerError] = useState<string | null>(null);
   const [answerRequested, setAnswerRequested] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
-  const [addOpen, setAddOpen] = useState(false);
-  const [sourceUrl, setSourceUrl] = useState('');
-  const [sourceNote, setSourceNote] = useState<string | null>(null);
-  const [addingSource, setAddingSource] = useState(false);
   const answerAbort = useRef<AbortController | null>(null);
   const previousTorMode = useRef(torMode);
 
@@ -825,33 +813,16 @@ function SearchView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answerQuery, synthesis, answersEnabled, directAnswers, torMode, result, runAnswer]);
 
-  const freshnessWas = useRef(freshness);
-  useEffect(() => {
-    if (freshnessWas.current === freshness) return;
-    freshnessWas.current = freshness;
-    setSort((current) => {
-      if (freshness) return 'newest';
-      return current === 'newest' ? 'relevance' : current;
-    });
-  }, [freshness]);
-
-  useEffect(() => {
-    setForceWeb(false);
-  }, [query]);
-
   useEffect(() => {
     setPage(0);
   }, [
     query,
-    activeTags,
-    activeSource,
     sort,
     searchMode,
     fuzzy,
     allowPartialMatch,
     prefix,
     torMode,
-    forceWeb,
     webMode,
   ]);
 
@@ -868,21 +839,17 @@ function SearchView({
     setLoading(true);
     const webParam: 'force' | 'off' | undefined = torMode
       ? 'off'
-      : forceWeb
+      : webMode === 'force'
         ? 'force'
-        : webMode === 'force'
-          ? 'force'
-          : webMode === 'off'
-            ? 'off'
-            : undefined;
+        : webMode === 'off'
+          ? 'off'
+          : undefined;
     api
       .query(
         {
           q: query,
           limit: resultsPerPage,
           offset: page * resultsPerPage,
-          tags: activeTags,
-          source: activeSource,
           sort,
           combineWith: searchMode === 'precise' ? 'AND' : searchMode === 'broad' ? 'OR' : undefined,
           allowPartialMatch: searchMode === 'precise' ? false : allowPartialMatch,
@@ -890,6 +857,7 @@ function SearchView({
           prefix,
           web: webParam,
           tor: torMode || undefined,
+          investigation: Object.values(investigation).some(Boolean) ? investigation : undefined,
         },
         controller.signal,
       )
@@ -909,15 +877,13 @@ function SearchView({
   }, [
     query,
     page,
-    activeTags,
     sort,
     resultsPerPage,
     searchMode,
     fuzzy,
     allowPartialMatch,
     prefix,
-    activeSource,
-    forceWeb,
+    investigation,
     webMode,
     torMode,
     retryNonce,
@@ -973,44 +939,8 @@ function SearchView({
     setActiveSuggestion(-1);
   };
 
-  const local = result?.local ?? null;
   const hits = result?.results ?? [];
   const totalPages = result ? Math.max(1, Math.ceil(result.total / resultsPerPage)) : 1;
-  const facetTags = useMemo(
-    () =>
-      local
-        ? Object.entries(local.facets.tags)
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 12)
-        : [],
-    [local],
-  );
-
-  const facetSources = useMemo(
-    () =>
-      local
-        ? Object.entries(local.facets.sources)
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 12)
-        : [],
-    [local],
-  );
-
-  const toggleTag = (tag: string) =>
-    setActiveTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]));
-
-  const chooseSort = (next: SearchSort) => {
-    setSort(next);
-    const wantFresh = next === 'newest';
-    if (freshness !== wantFresh) clientSettings.setValue('freshness', wantFresh);
-  };
-
-  const hasFilters =
-    (result?.total ?? 0) > 1 ||
-    activeTags.length > 0 ||
-    Boolean(activeSource) ||
-    facetTags.length > 0 ||
-    facetSources.length > 0;
   // Always show the answer card when we have prose — including knowledge
   // fallbacks (confidence "none") and the narrow deny-list response.
   const answerHasProse = Boolean(
@@ -1040,44 +970,6 @@ function SearchView({
     setRetryNonce((n) => n + 1);
   };
 
-  const runAction = (action: SearchAction) => {
-    if (action.id === 'add') {
-      setAddOpen(true);
-      setSourceNote(null);
-      return;
-    }
-    if (!action.query) return;
-    if (action.id === 'web' && action.query === query.trim()) {
-      setForceWeb(true);
-      setRetryNonce((n) => n + 1);
-      return;
-    }
-    setSubmittedQuery(null);
-    onInputChange(action.query);
-  };
-
-  const submitSource = (event: React.FormEvent) => {
-    event.preventDefault();
-    const url = sourceUrl.trim();
-    if (!url) return;
-    setAddingSource(true);
-    setSourceNote(null);
-    api
-      .crawl({ url, maxPages: 1 })
-      .then((res) => {
-        setSourceNote(
-          res.documentsIndexed > 0
-            ? `Indexed ${res.documentsIndexed} page from that URL.`
-            : 'The URL was fetched but no page was indexed.',
-        );
-        setSourceUrl('');
-        setRetryNonce((n) => n + 1);
-      })
-      .catch((err: unknown) =>
-        setSourceNote(err instanceof Error ? err.message : 'Could not add that URL.'),
-      )
-      .finally(() => setAddingSource(false));
-  };
   const searchForm = (
     <form
       className={showReady ? 'search__box search__box--hero' : 'search__box'}
@@ -1157,6 +1049,72 @@ function SearchView({
     </form>
   );
 
+  const investigationControls = (
+    <details className="investigation">
+      <summary>Investigation mode</summary>
+      <p className="investigation__note">
+        {torMode
+          ? 'Investigation focus is not available during Tor search.'
+          : webMode === 'off'
+            ? 'Turn on live web search to use these investigation options.'
+            : 'Focus live searches on specific evidence types. These search strategies do not verify a source’s authenticity.'}
+      </p>
+      <div className="investigation__options">
+        <label className="investigation__option">
+          <input
+            type="checkbox"
+            disabled={torMode || webMode === 'off'}
+            checked={investigation.preferPrimarySources ?? false}
+            onChange={(event) =>
+              setInvestigation((current) => ({
+                ...current,
+                preferPrimarySources: event.target.checked,
+              }))
+            }
+          />
+          <span>
+            <strong>Prefer primary-source evidence</strong>
+            <small>Search for original records and documents.</small>
+          </span>
+        </label>
+        <label className="investigation__option">
+          <input
+            type="checkbox"
+            disabled={torMode || webMode === 'off'}
+            checked={investigation.seekCounterEvidence ?? false}
+            onChange={(event) =>
+              setInvestigation((current) => ({
+                ...current,
+                seekCounterEvidence: event.target.checked,
+              }))
+            }
+          />
+          <span>
+            <strong>Seek contradictory evidence</strong>
+            <small>Search for criticism, counterarguments, and competing explanations.</small>
+          </span>
+        </label>
+        <label className="investigation__option">
+          <input
+            type="checkbox"
+            disabled={torMode || webMode === 'off'}
+            checked={investigation.searchArchives ?? false}
+            onChange={(event) =>
+              setInvestigation((current) => ({
+                ...current,
+                searchArchives: event.target.checked,
+              }))
+            }
+          />
+          <span>
+            <strong>Search historical and archived material</strong>
+            <small>Include queries targeting archives and historical records.</small>
+          </span>
+        </label>
+      </div>
+    </details>
+  );
+
   if (showReady) {
     return (
       <section className="search search--home" data-search-intent={result?.intent}>
@@ -1166,6 +1124,7 @@ function SearchView({
           </div>
           <h1 className="hero__brand">{siteName}</h1>
           {searchForm}
+          {investigationControls}
           <p className="hero__hint">No account required</p>
         </div>
       </section>
@@ -1175,24 +1134,59 @@ function SearchView({
   return (
     <section className="search" data-search-intent={result?.intent}>
       {searchForm}
+      {investigationControls}
 
       {error && <p className="notice notice--error">{error}</p>}
 
       {result?.primary && <PrimaryCard primary={result.primary} />}
 
-      {answersEnabled &&
-        answerQuery &&
-        synthesis === 'possible' &&
-        !directAnswers &&
-        !answerRequested && (
-          <button
-            type="button"
-            className="answer__cta"
-            onClick={() => runAnswer(answerQuery, false, citedUrls)}
-          >
-            ↳ weave an answer for “{answerQuery}”
-          </button>
-        )}
+      {result && (
+        <>
+          <div className="search__meta">
+            <strong>{formatCount(result.total, region)}</strong> results · {result.tookMs} ms ·{' '}
+            {result.outcome}
+          </div>
+          <details className="search__details">
+            <summary>Search details</summary>
+            <p>
+              Sources tried: {result.attempted.length > 0 ? result.attempted.join(', ') : 'none'}
+            </p>
+            {result.queriesTried.length > 0 && (
+              <p>Queries tried: {result.queriesTried.join(' · ')}</p>
+            )}
+            <ul>
+              {result.diagnostics.map((item) => (
+                <li key={item.id}>
+                  {item.label}: {item.status} — {item.detail}
+                  {item.tookMs !== undefined ? ` (${item.tookMs} ms)` : ''}
+                  {item.resultCount !== undefined ? ` · ${item.resultCount} results` : ''}
+                  {item.missingEnv.length > 0 ? ` · enable with ${item.missingEnv.join(', ')}` : ''}
+                </li>
+              ))}
+            </ul>
+            {result.actions.some((action) => action.query && action.query !== result.query) && (
+              <div className="search__refinements">
+                <span>Try:</span>
+                {result.actions
+                  .filter((action) => action.query && action.query !== result.query)
+                  .map((action) => {
+                    const actionQuery = action.query;
+                    if (!actionQuery) return null;
+                    return (
+                      <button
+                        type="button"
+                        key={action.id}
+                        onClick={() => pickSuggestion(actionQuery)}
+                      >
+                        {action.label}
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+          </details>
+        </>
+      )}
 
       {loading && query.trim() && (
         <p className="search__status">
@@ -1200,119 +1194,6 @@ function SearchView({
             ? 'Searching onion sources over Tor…'
             : 'Searching your index and available sources…'}
         </p>
-      )}
-
-      {answerError && answerRequested && (
-        <p className="notice notice--error">
-          Couldn’t write a summary.{' '}
-          {answerError.length > 160 ? `${answerError.slice(0, 160)}…` : answerError}
-        </p>
-      )}
-
-      {answerRequested && answerHasProse && (
-        <AnswerCard
-          data={answer}
-          loading={answerLoading}
-          citationsVisible={citationsVisible}
-          region={region}
-          onRefresh={() => runAnswer(answerQuery || query, true)}
-        />
-      )}
-
-      {!loading && answerLoading && hits.length > 0 && (
-        <p className="search__status">Building a source-backed summary…</p>
-      )}
-
-      {!answerLoading &&
-        ((hits.length > 0 && answer && !answerHasProse) ||
-          (synthesis === 'insufficient' && !answerRequested)) && (
-          <p className="search__summary-note">
-            I found links for “{query.trim()}”, but their pages did not provide enough reliable text
-            to summarize. Open a source below or try a broader search.
-          </p>
-        )}
-
-      {result && query.trim() && !loading && (
-        <p className="search__meta">
-          <strong>{formatCount(result.total, region)}</strong> result{result.total === 1 ? '' : 's'}
-          {result.query ? ` for “${result.query}”` : ''}
-          {hasFilters && (
-            <button
-              type="button"
-              className="search__filters-toggle"
-              onClick={() => setFiltersOpen((o) => !o)}
-              aria-expanded={filtersOpen}
-              aria-label={filtersOpen ? 'Hide filters' : 'Show filters'}
-            >
-              filters {filtersOpen ? '▴' : '▾'}
-            </button>
-          )}
-        </p>
-      )}
-
-      {filtersOpen && hasFilters && (
-        <div className="filters">
-          {(result?.total ?? 0) > 1 && (
-            <label className="search__sort">
-              sort
-              <select
-                value={sort}
-                onChange={(event) => chooseSort(event.target.value as SearchSort)}
-              >
-                {SORT_OPTIONS.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          {activeTags.length > 0 && (
-            <div className="chips">
-              {activeTags.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  className="chip chip--active"
-                  onClick={() => toggleTag(tag)}
-                >
-                  {tag}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {facetTags.length > 0 && (
-            <div className="chips chips--facets">
-              {facetTags.map(([tag, count]) => (
-                <button
-                  key={tag}
-                  type="button"
-                  className={activeTags.includes(tag) ? 'chip chip--active' : 'chip'}
-                  onClick={() => toggleTag(tag)}
-                >
-                  {tag} <span className="chip__count">{formatCount(count, region)}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {facetSources.length > 0 && (
-            <div className="chips chips--facets">
-              {facetSources.map(([source, count]) => (
-                <button
-                  key={source}
-                  type="button"
-                  className={activeSource === source ? 'chip chip--active' : 'chip'}
-                  onClick={() => setActiveSource((prev) => (prev === source ? undefined : source))}
-                >
-                  {source} <span className="chip__count">{formatCount(count, region)}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
       )}
 
       <ol
@@ -1340,144 +1221,22 @@ function SearchView({
             {showSnippets && hit.snippet && (
               <p className="result__snippet" dangerouslySetInnerHTML={{ __html: hit.snippet }} />
             )}
-            {(showResultMeta || (showResultTags && hit.tags.length > 0)) && (
-              <div className="result__foot">
-                {showResultMeta && (
-                  <span className="result__source">
-                    {torMode || hit.tags.includes('onion')
-                      ? `Tor · ${hit.provider}`
-                      : hit.origin === 'web'
-                        ? `Web · ${hit.provider}`
-                        : `Your index · ${hit.provider}`}
-                  </span>
-                )}
-                {showResultMeta && hit.updatedAt && (
-                  <span>{relativeTime(hit.updatedAt, region)}</span>
-                )}
-                {showResultTags &&
-                  hit.tags.map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      className="chip chip--sm"
-                      onClick={() => toggleTag(tag)}
-                    >
-                      {tag}
-                    </button>
-                  ))}
-              </div>
-            )}
           </li>
         ))}
       </ol>
 
-      {(showEmpty || (!answerLoading && hits.length > 0 && answer && !answerHasProse)) &&
-        result && (
-          <div className={showEmpty ? 'empty empty--quiet' : 'search__actions'}>
-            {showEmpty && (
-              <>
-                <strong>
-                  {torIssue
-                    ? 'Tor search unavailable.'
-                    : result.outcome === 'partial'
-                      ? 'Search is incomplete.'
-                      : result.outcome === 'error'
-                        ? 'Search could not finish.'
-                        : result.outcome === 'unconfigured'
-                          ? 'No live search source is connected.'
-                          : `No matches from the sources checked for “${query.trim()}”.`}
-                </strong>
-                <span>
-                  {torIssue
-                    ? torIssue
-                    : torMode
-                      ? 'No onion results found. Try a different search.'
-                      : result.outcome === 'partial'
-                        ? 'One or more sources failed, timed out, or returned unusable data. Results may be missing; try again shortly.'
-                      : result.outcome === 'error'
-                        ? 'The available search sources failed or could not finish. Check Settings → Sources or try again shortly.'
-                        : result.outcome === 'unconfigured'
-                          ? 'No live search sources are connected. Add pages to your index or enable a web source.'
-                          : 'Try a shorter phrase, another spelling, or add the page you expected to find.'}
-                </span>
-              </>
-            )}
-            <div className="empty__actions">
-              {result.actions
-                .filter((action) => action.id !== 'add')
-                .map((action) => (
-                  <button
-                    key={action.id}
-                    type="button"
-                    className="chip"
-                    onClick={() => runAction(action)}
-                  >
-                    {action.label}
-                  </button>
-                ))}
-              {showEmpty && !torMode && (
-                <button type="button" className="chip" onClick={() => setAddOpen((open) => !open)}>
-                  {addOpen ? 'Cancel' : 'Add a source'}
-                </button>
-              )}
-            </div>
-            {addOpen && (
-              <form className="empty__add" onSubmit={submitSource}>
-                <input
-                  value={sourceUrl}
-                  onChange={(event) => setSourceUrl(event.target.value)}
-                  type="url"
-                  placeholder="https://… add a source URL"
-                  aria-label="Source URL"
-                />
-                <button
-                  type="submit"
-                  className="btn"
-                  disabled={addingSource || sourceUrl.trim() === ''}
-                >
-                  {addingSource ? 'Adding…' : 'Add'}
-                </button>
-              </form>
-            )}
-            {sourceNote && <span>{sourceNote}</span>}
-            {local?.suggestion && (
-              <button
-                type="button"
-                className="chip"
-                onClick={() => onInputChange(local.suggestion!)}
-              >
-                Try “{local.suggestion}”
-              </button>
-            )}
-          </div>
-        )}
-
-      {result && query.trim() && (
-        <details className="devdetails">
-          <summary>Search details</summary>
-          <p>Sources checked: {result.attempted.join(', ')}</p>
-          {result.queriesTried.length > 0 && <p>Tried {result.queriesTried.join(' → ')}</p>}
-          <ul>
-            {result.diagnostics.map((item) => (
-              <li key={item.id}>
-                {item.label}: {item.status}
-                {item.detail ? ` — ${item.detail}` : ''}
-                {item.missingEnv.length > 0 ? ` — set ${item.missingEnv.join(', ')}` : ''}
-                {item.tookMs != null ? ` — ${item.tookMs} ms` : ''}
-              </li>
-            ))}
-          </ul>
-          {answer && (
-            <p>
-              Summary:{' '}
-              {answer.synthesizer === 'extractive'
-                ? 'extractive, no model configured'
-                : answer.synthesizer}
-              {answer.tookMs ? ` — ${Math.round(answer.tookMs)} ms` : ''}
-              {answer.generatedAt ? ` — ${relativeTime(answer.generatedAt, region)}` : ''}
-            </p>
-          )}
-        </details>
+      {showEmpty && (
+        <p className="search__empty" role="status">
+          {torIssue
+            ? 'Tor search is unavailable.'
+            : result?.outcome === 'unconfigured'
+              ? 'No search sources are connected.'
+              : result?.outcome === 'error'
+                ? 'Search could not be completed.'
+                : result?.outcome === 'partial'
+                  ? 'Some sources could not be reached; results may be incomplete.'
+              : 'No results found.'}
+        </p>
       )}
 
       {result && result.total > resultsPerPage && (
@@ -1496,6 +1255,41 @@ function SearchView({
             Next →
           </button>
         </div>
+      )}
+
+      {answersEnabled &&
+        answerQuery &&
+        synthesis === 'possible' &&
+        !directAnswers &&
+        !answerRequested && (
+          <button
+            type="button"
+            className="answer__cta"
+            onClick={() => runAnswer(answerQuery, false, citedUrls)}
+          >
+            Write an answer
+          </button>
+        )}
+
+      {answerError && answerRequested && (
+        <p className="notice notice--error">
+          Couldn’t write a summary.{' '}
+          {answerError.length > 160 ? `${answerError.slice(0, 160)}…` : answerError}
+        </p>
+      )}
+
+      {!loading && answerLoading && hits.length > 0 && (
+        <p className="search__status">Preparing the answer…</p>
+      )}
+
+      {answerRequested && answerHasProse && (
+        <AnswerCard
+          data={answer}
+          loading={answerLoading}
+          citationsVisible={citationsVisible}
+          region={region}
+          onRefresh={() => runAnswer(answerQuery || query, true)}
+        />
       )}
     </section>
   );
@@ -2239,11 +2033,10 @@ function AnswerCard({
             </ol>
           )}
 
-          {data.confidence !== 'none' && (
-            <p className="answer__foot">
-              {data.sources.length} source{data.sources.length === 1 ? '' : 's'}
-            </p>
-          )}
+          <p className="answer__foot">
+            {data.sources.length} source{data.sources.length === 1 ? '' : 's'} · {data.synthesizer} ·{' '}
+            {data.tookMs} ms · generated {relativeTime(data.generatedAt, region)}
+          </p>
         </>
       )}
     </section>
@@ -3676,10 +3469,10 @@ function HealthPanel({
       <div className="health__head">
         <h2>System health</h2>
         <div className="health__actions">
-          <button type="button" className="search__filters-toggle" onClick={onRefresh}>
+          <button type="button" className="health__action" onClick={onRefresh}>
             refresh
           </button>
-          <button type="button" className="search__filters-toggle" onClick={onSeeDetails}>
+          <button type="button" className="health__action" onClick={onSeeDetails}>
             detailed diagnostics
           </button>
         </div>

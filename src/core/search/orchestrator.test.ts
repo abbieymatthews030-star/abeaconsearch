@@ -257,6 +257,7 @@ describe('runUniversalSearch', () => {
     expect(missing).toContain('BRAVE_SEARCH_API_KEY');
     expect(missing).toContain('TAVILY_API_KEY');
     expect(missing).toContain('SEARXNG_URL');
+    expect(missing).toContain('MOJEEK_API_KEY');
     expect(missing).toContain('BEACON_KEYLESS_WEB_SEARCH=1');
   });
 
@@ -577,5 +578,83 @@ describe('runUniversalSearch', () => {
   it('does not treat matthews as a fuzzy match for matches', () => {
     expect(isCloseSpelling('matthews', 'matches')).toBe(false);
     expect(isCloseSpelling('perfrmance', 'performance')).toBe(true);
+  });
+
+  it('finds short technical queries in the local index', async () => {
+    const engine = new SearchEngine();
+    engine.upsert({
+      id: 'ai-systems',
+      title: 'AI systems',
+      body: 'An overview of artificial intelligence systems.',
+      tags: ['research'],
+    });
+
+    const result = await runUniversalSearch({
+      query: 'AI',
+      search: searchQuery('AI'),
+      engine,
+      config,
+      web: 'off',
+    });
+
+    expect(result.results.map((hit) => hit.id)).toContain('ai-systems');
+  });
+
+  it('does not prefer a publisher domain over an equally relevant earlier hit', async () => {
+    const result = await runUniversalSearch({
+      query: 'climate change effects',
+      search: searchQuery('climate change effects'),
+      engine: new SearchEngine(),
+      config,
+      backends: [
+        backend('Search', async () => [
+          {
+            title: 'Climate change effects',
+            url: 'https://example.net/climate',
+            snippet: 'Climate change effects overview.',
+          },
+          {
+            title: 'Climate change effects',
+            url: 'https://example.gov/climate',
+            snippet: 'Climate change effects overview.',
+          },
+        ]),
+      ],
+    });
+
+    expect(result.results.map((hit) => hit.url)).toEqual([
+      'https://example.net/climate',
+      'https://example.gov/climate',
+    ]);
+  });
+
+  it('runs targeted queries for primary sources, counterevidence, and archives', async () => {
+    const queries: string[] = [];
+    const result = await runUniversalSearch({
+      query: 'What records document the research history?',
+      search: searchQuery('What records document the research history?'),
+      engine: new SearchEngine(),
+      config,
+      investigation: {
+        preferPrimarySources: true,
+        seekCounterEvidence: true,
+        searchArchives: true,
+      },
+      backends: [
+        backend('Research', async (query) => {
+          queries.push(query);
+          return [];
+        }),
+      ],
+    });
+
+    expect(queries).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/primary source.*original document/i),
+        expect.stringMatching(/counterevidence.*alternative explanation/i),
+        expect.stringMatching(/archive.*historical record.*Internet Archive/i),
+      ]),
+    );
+    expect(result.queriesTried).toEqual(queries);
   });
 });

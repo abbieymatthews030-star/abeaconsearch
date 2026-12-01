@@ -22,6 +22,15 @@ export type SearchOutcome = 'results' | 'empty' | 'partial' | 'unconfigured' | '
 /** Whether the hits are enough to write a factual summary. Links can still be shown when this is `insufficient`. */
 export type SynthesisState = 'possible' | 'insufficient' | 'not_applicable';
 
+export interface InvestigationOptions {
+  /** Expand the search toward original records and primary-source documents. */
+  preferPrimarySources?: boolean;
+  /** Run an additional query for counterarguments and contradictory evidence. */
+  seekCounterEvidence?: boolean;
+  /** Expand the search toward historical and archived material. */
+  searchArchives?: boolean;
+}
+
 export interface DisplayHit {
   id: string;
   /** Highlighted HTML, safe to inject: only `<mark>` tags are added. */

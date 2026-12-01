@@ -10,6 +10,8 @@ const TOUCHED = [
   'BEACON_HOST',
   'BEACON_SITE_NAME',
   'BEACON_SITE_URL',
+  'BEACON_MOJEEK_API_KEY',
+  'MOJEEK_API_KEY',
 ];
 
 describe('loadConfig', () => {
@@ -57,6 +59,13 @@ describe('loadConfig', () => {
     expect(loadConfig().plate.dvlaVesApiKey).toBe('bare-key');
     process.env.BEACON_DVLA_VES_API_KEY = 'prefixed-key';
     expect(loadConfig().plate.dvlaVesApiKey).toBe('prefixed-key');
+  });
+
+  it('reads the Mojeek search API key', () => {
+    process.env.MOJEEK_API_KEY = 'mojeek-test-key';
+    expect(loadConfig().answer.mojeekApiKey).toBe('mojeek-test-key');
+    process.env.BEACON_MOJEEK_API_KEY = 'prefixed-mojeek-test-key';
+    expect(loadConfig().answer.mojeekApiKey).toBe('prefixed-mojeek-test-key');
   });
 
   it('merges a partial `plate` override instead of replacing it', () => {

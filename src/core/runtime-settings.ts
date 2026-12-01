@@ -314,7 +314,7 @@ export const RUNTIME_SETTINGS: RuntimeSettingDefinition[] = [
     id: 'keylessWebSearch',
     label: 'Keyless web search',
     description:
-      'Allow DuckDuckGo, Wikipedia, and deep free sources (OpenAlex, Crossref, arXiv, Europe PMC, Wikidata, Internet Archive, Open Library, DOAJ, Library of Congress, Project Gutenberg) when no Brave/Tavily/SearXNG key is configured.',
+      'Enable DuckDuckGo, Wikipedia, and deep free sources (OpenAlex, Semantic Scholar, Crossref, arXiv, Europe PMC, Wikidata, Internet Archive, Open Library, DOAJ, Library of Congress, Project Gutenberg) alongside configured keyed providers.',
     type: 'toggle',
     section: 'sources',
     advanced: false,

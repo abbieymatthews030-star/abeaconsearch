@@ -29,6 +29,7 @@ import type {
   UniversalQueryResponse,
 } from '@core/query-router';
 import type {
+  InvestigationOptions,
   SearchAction,
   SearchDiagnostic,
   SearchIntent,
@@ -52,6 +53,7 @@ export type {
   DomainPrimary,
   EntityMatchType,
   IndexStats,
+  InvestigationOptions,
   IpLookup,
   IpPrimary,
   PlateCheck,
@@ -219,6 +221,8 @@ export interface SearchParams {
   web?: 'force' | 'off';
   /** Tor mode: onion / Tor-directory results only, opened through Beacon. */
   tor?: boolean;
+  /** Focus retrieval on primary sources, counterevidence, or archival material. */
+  investigation?: InvestigationOptions;
 }
 
 function appendCommonParams(qs: URLSearchParams, params: SearchParams): void {
@@ -250,6 +254,9 @@ export const api = {
     const qs = new URLSearchParams();
     qs.set('q', params.q);
     appendCommonParams(qs, params);
+    if (params.investigation?.preferPrimarySources) qs.set('preferPrimarySources', 'true');
+    if (params.investigation?.seekCounterEvidence) qs.set('seekCounterEvidence', 'true');
+    if (params.investigation?.searchArchives) qs.set('searchArchives', 'true');
     return request<UniversalQueryResponse>(`/api/query?${qs.toString()}`, { signal });
   },
   suggest(q: string, signal?: AbortSignal, limit?: number): Promise<SuggestResponse> {

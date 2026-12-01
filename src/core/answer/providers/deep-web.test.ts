@@ -9,6 +9,7 @@ import {
   LocProvider,
   OpenAlexProvider,
   OpenLibraryProvider,
+  SemanticScholarProvider,
   WikidataProvider,
   createDeepKeylessProviders,
 } from './deep-web.js';
@@ -32,6 +33,7 @@ describe('deep keyless providers', () => {
         'duckduckgo',
         'wikipedia',
         'openalex',
+        'semantic_scholar',
         'crossref',
         'arxiv',
         'europe_pmc',
@@ -43,9 +45,84 @@ describe('deep keyless providers', () => {
         'project_gutenberg',
       ]),
     );
-    expect(createDeepKeylessProviders({ timeoutMs: 1000 })).toHaveLength(10);
+    expect(createDeepKeylessProviders({ timeoutMs: 1000 })).toHaveLength(11);
     expect(specs.find((s) => s.id === 'duckduckgo')?.tier).toBe('fast');
     expect(specs.find((s) => s.id === 'openalex')?.tier).toBe('deep');
+  });
+
+  it('reports Mojeek as missing until its API key is configured', () => {
+    const config = loadConfig({ answer: { keylessWebSearch: false } }).answer;
+    const spec = describeWebProviders(config).find((item) => item.id === 'mojeek');
+
+    expect(spec?.provider).toBeNull();
+    expect(spec?.missingEnv).toContain('MOJEEK_API_KEY');
+  });
+
+  it('enables Mojeek when an API key is configured and parses its results', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        response: {
+          status: 'OK',
+          results: [
+            {
+              title: '<b>Independent</b> web search',
+              url: 'https://example.com/search',
+              desc: '<b>Relevant</b> result',
+            },
+          ],
+        },
+      }),
+    );
+    const config = loadConfig({
+      answer: { keylessWebSearch: false, mojeekApiKey: 'test key' },
+    }).answer;
+    const spec = describeWebProviders(config, fetchImpl).find((item) => item.id === 'mojeek');
+    const provider = spec?.provider;
+
+    expect(spec?.provider?.name).toBe('Mojeek');
+    expect(spec?.tier).toBe('fast');
+    if (!provider) throw new Error('Mojeek provider was not configured');
+    const hits = await provider.search('independent search', 5);
+    expect(hits).toEqual([
+      {
+        title: 'Independent web search',
+        url: 'https://example.com/search',
+        snippet: 'Relevant result',
+      },
+    ]);
+    const url = new URL(String(fetchImpl.mock.calls.at(0)?.at(0)));
+    expect(url.searchParams.get('api_key')).toBe('test key');
+    expect(url.searchParams.get('q')).toBe('independent search');
+  });
+
+  it('maps Semantic Scholar papers to their paper pages', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        data: [
+          {
+            title: 'A Semantic Search Paper',
+            url: 'https://www.semanticscholar.org/paper/example',
+            abstract: 'A short abstract.',
+            year: 2025,
+            authors: [{ name: 'Ada Lovelace' }, { name: 'Grace Hopper' }],
+          },
+        ],
+      }),
+    );
+    const hits = await new SemanticScholarProvider({ timeoutMs: 2000, fetchImpl }).search(
+      'semantic search',
+      3,
+    );
+    expect(hits).toEqual([
+      {
+        title: 'A Semantic Search Paper',
+        url: 'https://www.semanticscholar.org/paper/example',
+        snippet: '2025 · Ada Lovelace, Grace Hopper · A short abstract.',
+      },
+    ]);
+    expect(String(fetchImpl.mock.calls.at(0)?.at(0))).toContain(
+      'api.semanticscholar.org/graph/v1/paper/search',
+    );
   });
 
   it('maps OpenAlex works to landing / DOI URLs', async () => {
