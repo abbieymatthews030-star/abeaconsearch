@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import cors from '@fastify/cors';
@@ -70,6 +71,47 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   registerErrorHandler(app);
   await app.register(cors, { origin: config.corsOrigin });
+
+  // Admin write guard. Mirrors the Caddy rule in deploy/Caddyfile.public so a
+  // host without that proxy (Railway, Render, Fly…) is still safe: writes to
+  // index/document/crawl/settings/provider routes need BEACON_ADMIN_TOKEN,
+  // sent as `Authorization: Bearer <token>` or `X-Admin-Token: <token>`.
+  // With no token configured those writes are refused outright (fail closed).
+  const adminToken = (process.env.BEACON_ADMIN_TOKEN ?? '').trim();
+  const adminTokenBuf = Buffer.from(adminToken);
+  const PROTECTED_PREFIXES = [
+    '/api/index/',
+    '/api/documents',
+    '/api/crawl',
+    '/api/settings',
+    '/api/providers',
+  ];
+  const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+  app.addHook('onRequest', async (request, reply) => {
+    if (SAFE_METHODS.has(request.method)) return;
+    const urlPath = request.url.split('?')[0] ?? '';
+    if (!PROTECTED_PREFIXES.some((p) => urlPath.startsWith(p))) return;
+
+    if (!adminToken) {
+      return reply.status(403).send({
+        error: 'forbidden',
+        message: 'Admin writes are disabled on this server (BEACON_ADMIN_TOKEN is not set)',
+      });
+    }
+    const auth = request.headers.authorization;
+    const header = request.headers['x-admin-token'];
+    const supplied =
+      (typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7).trim() : '') ||
+      (typeof header === 'string' ? header.trim() : '');
+    const suppliedBuf = Buffer.from(supplied);
+    const ok =
+      suppliedBuf.length === adminTokenBuf.length && timingSafeEqual(suppliedBuf, adminTokenBuf);
+    if (!ok) {
+      return reply
+        .status(401)
+        .send({ error: 'unauthorized', message: 'A valid admin token is required' });
+    }
+  });
 
   if (config.rateLimit.max > 0) {
     await app.register(rateLimit, {

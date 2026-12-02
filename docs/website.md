@@ -58,6 +58,14 @@ cannot empty your index. Search, answers, plate checks, and Tor browse stay
 available. Review `deploy/Caddyfile.public` before going live if you need
 different rules.
 
+The server enforces the same rule itself, so hosts without Caddy (Railway,
+Render, Fly…) are safe too: those write routes return `403` unless
+`BEACON_ADMIN_TOKEN` is set, and `401` unless the request carries it:
+
+```sh
+curl -X POST https://your-domain/api/crawl   -H "Authorization: Bearer $BEACON_ADMIN_TOKEN"   -H "Content-Type: application/json" -d '{"url":"https://example.com"}'
+```
+
 ## 4. Site identity
 
 Optional env vars (also set by the public `.env` example):
