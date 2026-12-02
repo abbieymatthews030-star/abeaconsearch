@@ -1,12 +1,14 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, InjectOptions } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../core/config.js';
 import { createLogger } from '../core/logger.js';
 import { PersistentEngine } from '../core/store.js';
 import { buildApp } from './app.js';
+
+const ADMIN_TOKEN = 'test-admin-token';
 
 describe('HTTP API', () => {
   let app: FastifyInstance;
@@ -24,13 +26,72 @@ describe('HTTP API', () => {
     const logger = createLogger(config);
     const engine = new PersistentEngine({ indexFile: config.indexFile, debounceMs: 0, logger });
     await engine.load();
+    process.env.BEACON_ADMIN_TOKEN = ADMIN_TOKEN;
     app = await buildApp({ config, engine, logger });
     await app.ready();
+    // Every request in this suite is made as the admin unless a test says otherwise.
+    const rawInject = app.inject.bind(app);
+    app.inject = ((opts: InjectOptions | string) =>
+      typeof opts === 'object' && opts !== null
+        ? rawInject({
+            ...opts,
+            headers: { authorization: `Bearer ${ADMIN_TOKEN}`, ...opts.headers },
+          })
+        : rawInject(opts)) as typeof app.inject;
   });
 
   afterEach(async () => {
     await app.close();
+    delete process.env.BEACON_ADMIN_TOKEN;
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it('requires the admin token for write routes but not for reads', async () => {
+    const anon = { authorization: '' };
+    const noToken = await app.inject({
+      method: 'POST',
+      url: '/api/crawl',
+      headers: anon,
+      payload: { url: 'https://example.com' },
+    });
+    expect(noToken.statusCode).toBe(401);
+    const wrong = await app.inject({
+      method: 'DELETE',
+      url: '/api/documents/x',
+      headers: { authorization: 'Bearer nope' },
+    });
+    expect(wrong.statusCode).toBe(401);
+    const viaHeader = await app.inject({ method: 'GET', url: '/api/settings', headers: anon });
+    expect(viaHeader.statusCode).toBe(200);
+    const alt = await app.inject({
+      method: 'PATCH',
+      url: '/api/settings',
+      headers: { authorization: '', 'x-admin-token': ADMIN_TOKEN },
+      payload: { crawlMaxPages: 7 },
+    });
+    expect(alt.statusCode).toBe(200);
+  });
+
+  it('refuses all admin writes when no token is configured', async () => {
+    delete process.env.BEACON_ADMIN_TOKEN;
+    const config = loadConfig({
+      dataDir: dir,
+      indexFile: path.join(dir, 'locked.json'),
+      webDir: path.join(dir, 'nonexistent-web'),
+      logLevel: 'silent',
+      persistDebounceMs: 0,
+    });
+    const locked = await buildApp({ config, logger: createLogger(config) });
+    try {
+      const res = await locked.inject({
+        method: 'POST',
+        url: '/api/documents',
+        payload: { title: 't', body: 'b' },
+      });
+      expect(res.statusCode).toBe(403);
+    } finally {
+      await locked.close();
+    }
   });
 
   it('reports health identically on /health and /api/health', async () => {
