@@ -44,7 +44,7 @@
     "build:server": "tsc -p tsconfig.build.json",
     "build:web": "vite build",
     "start": "node dist/server/index.js",
-    "deploy:cloudflare": "wrangler deploy",
+    "deploy:cloudflare": "npx wrangler deploy",
     "cli": "tsx src/cli/index.ts",
     "mcp": "tsx src/mcp/index.ts",
     "start:mcp": "node dist/mcp/index.js",
