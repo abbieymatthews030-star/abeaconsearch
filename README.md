@@ -89,6 +89,27 @@ Step-by-step DNS, registrar, and security notes: [`docs/website.md`](docs/websit
 The open-source repository remains public; deploying it does not publish the
 source files from your website server.
 
+### Deploy on Cloudflare Containers
+
+Beacon runs unchanged in a Cloudflare Container. `cf/worker.js` starts the
+container behind a Durable Object, waits for `/api/health`, and proxies every
+request to Fastify. The image is built from `Dockerfile.cloudflare`; the search
+index is ephemeral under `/tmp`, exactly like the Vercel container deployment.
+
+Cloudflare Containers require the Workers Paid plan ($5/month). To deploy with
+Workers Builds:
+
+1. Push this repository to GitHub.
+2. In the Cloudflare dashboard, go to **Workers & Pages → Create → Workers
+   Builds**, connect the repository, and set the build command to
+   `npm run build` and the deploy command to `npx wrangler deploy`.
+3. Add any optional search keys (`BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`,
+   `OPENAI_API_KEY`, …) as Worker secrets; the Durable Object passes them into
+   the container.
+4. Attach `abeaconsearch.com` as a custom domain once the zone is active.
+
+Local deploys work too when Docker is running: `npm run deploy:cloudflare`.
+
 For local development, use `npm run dev` or run the app behind your own trusted
 reverse proxy. Avoid publishing port 7700 directly on an internet-facing server.
 
@@ -283,7 +304,7 @@ See [`.env.example`](.env.example) for the full list. Common ones:
 | `BEACON_TOR_SOCKS`       | `socks5h://127.0.0.1:9050` | Tor SOCKS5h endpoint             |
 | `BEACON_TOR_TIMEOUT_MS`  | `45000`                    | Tor fetch timeout                |
 
-The Vercel container starts a local Tor SOCKS proxy when Tor mode is enabled.
+The container image starts a local Tor SOCKS proxy when Tor mode is enabled.
 Tor may take time to connect after a cold start; the UI reports connection failures.
 
 ---
