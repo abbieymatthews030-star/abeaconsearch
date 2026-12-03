@@ -4,6 +4,8 @@
 # traffic to it. The search index is ephemeral under /tmp, matching the
 # previous Vercel container deployment.
 
+LABEL org.opencontainers.image.revision="2026-12-03-env-refresh"
+
 FROM node:22-alpine AS build
 WORKDIR /app
 
