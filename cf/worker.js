@@ -15,6 +15,13 @@ const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
 const READY_ATTEMPTS = 300;
 const READY_INTERVAL_MS = 200;
 
+/**
+ * Bump this whenever the container's environment or image needs to replace a
+ * container that is already running. The Durable Object compares it with the
+ * value stored in its own storage and restarts the container when they differ.
+ */
+const CONTAINER_REVISION = '2026-12-03.2';
+
 /** Secrets and runtime settings copied from the Worker into the container. */
 const PASSTHROUGH = [
   'BEACON_ADMIN_TOKEN',
@@ -42,12 +49,21 @@ export class BeaconContainer extends DurableObject {
     this.starting = undefined;
     this.monitoring = undefined;
 
-    if (ctx.container?.running) {
-      void ctx.blockConcurrencyWhile(() =>
-        ctx.container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS),
-      );
-      this.observeExit();
-    }
+    void ctx.blockConcurrencyWhile(async () => {
+      const container = ctx.container;
+      if (!container) return;
+
+      const applied = await ctx.storage.get('containerRevision');
+      if (container.running && applied !== CONTAINER_REVISION) {
+        await container.destroy(`container revision changed to ${CONTAINER_REVISION}`);
+      }
+      await ctx.storage.put('containerRevision', CONTAINER_REVISION);
+
+      if (container.running) {
+        await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+        this.observeExit();
+      }
+    });
   }
 
   async fetch(request) {
