@@ -96,8 +96,10 @@ container behind a Durable Object, waits for `/api/health`, and proxies every
 request to Fastify. The image is built from `Dockerfile.cloudflare`; the search
 index is ephemeral under `/tmp`, exactly like the Vercel container deployment.
 
-Cloudflare Containers require the Workers Paid plan ($5/month). To deploy with
-Workers Builds:
+Cloudflare Containers require the Workers Paid plan ($5/month). Deploys run
+from GitHub Actions (`.github/workflows/deploy-cloudflare.yml`) using the
+`CLOUDFLARE_API_TOKEN` repository secret; every push to `main` builds the
+container image and runs `npx wrangler deploy`. To use Workers Builds instead:
 
 1. Push this repository to GitHub.
 2. In the Cloudflare dashboard, open **Workers & Pages → abeaconsearch →
