@@ -34,12 +34,14 @@ jobs:
           curl -sf http://127.0.0.1:7700/api/health
           curl -sf -X POST http://127.0.0.1:7700/api/documents \
             -H 'content-type: application/json' \
+            -H "x-admin-token: $BEACON_ADMIN_TOKEN" \
             -d '{"title":"CI smoke","body":"hello world","tags":["ci"]}'
           curl -sf 'http://127.0.0.1:7700/api/search?q=hello' | grep -q '"total":1'
           kill $SERVER_PID
         env:
           BEACON_DATA_DIR: ${{ runner.temp }}/beacon-data
           BEACON_LOG_LEVEL: warn
+          BEACON_ADMIN_TOKEN: ci-smoke-token
 
   docker:
     runs-on: ubuntu-latest
