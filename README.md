@@ -100,9 +100,11 @@ Cloudflare Containers require the Workers Paid plan ($5/month). To deploy with
 Workers Builds:
 
 1. Push this repository to GitHub.
-2. In the Cloudflare dashboard, go to **Workers & Pages → Create → Workers
-   Builds**, connect the repository, and set the build command to
-   `npm run build` and the deploy command to `npx wrangler deploy`.
+2. In the Cloudflare dashboard, open **Workers & Pages → abeaconsearch →
+   Settings → Builds** and connect the GitHub repository
+   (`abbieymatthews030-star/abeaconsearch`, branch `main`). Set the build
+   command to `npm run build` and the deploy command to `npx wrangler deploy`.
+   If the Worker does not exist yet, use **Create → Workers Builds** instead.
 3. Add any optional search keys (`BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`,
    `OPENAI_API_KEY`, …) as Worker secrets; the Durable Object passes them into
    the container.
