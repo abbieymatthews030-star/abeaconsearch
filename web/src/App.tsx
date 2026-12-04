@@ -726,8 +726,7 @@ function SearchView({
     values: string[];
   }>({ query: '', values: [] });
   const indexedSuggestions = useMemo(
-    () =>
-      suggestionResult.query === suggestQuery.trim() ? suggestionResult.values : [],
+    () => (suggestionResult.query === suggestQuery.trim() ? suggestionResult.values : []),
     [suggestQuery, suggestionResult],
   );
   const suggestions = useMemo(
@@ -806,8 +805,7 @@ function SearchView({
     setAnswerError(null);
     setAnswerRequested(false);
     setAnswerLoading(false);
-    if (torMode || !answersEnabled || !directAnswers || !answerQuery || !searchReady)
-      return;
+    if (torMode || !answersEnabled || !directAnswers || !answerQuery || !searchReady) return;
     runAnswer(answerQuery, false, citedUrls);
     // citedUrls is derived from `result`; depending on the array identity would refetch every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -815,16 +813,7 @@ function SearchView({
 
   useEffect(() => {
     setPage(0);
-  }, [
-    query,
-    sort,
-    searchMode,
-    fuzzy,
-    allowPartialMatch,
-    prefix,
-    torMode,
-    webMode,
-  ]);
+  }, [query, sort, searchMode, fuzzy, allowPartialMatch, prefix, torMode, webMode]);
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -952,12 +941,12 @@ function SearchView({
   );
   const showEmpty = Boolean(
     result &&
-      query.trim() &&
-      hits.length === 0 &&
-      !loading &&
-      !result.primary &&
-      !answerLoading &&
-      !answerHasProse,
+    query.trim() &&
+    hits.length === 0 &&
+    !loading &&
+    !result.primary &&
+    !answerLoading &&
+    !answerHasProse,
   );
   const torIssue = torMode
     ? result?.diagnostics.find((item) => item.id === 'tor' && item.status !== 'ok')?.detail
@@ -1044,9 +1033,7 @@ function SearchView({
                 }}
               >
                 {suggestion.value}
-                {suggestion.source === 'recent' && (
-                  <span className="suggest__source">Recent</span>
-                )}
+                {suggestion.source === 'recent' && <span className="suggest__source">Recent</span>}
               </button>
             </li>
           ))}
@@ -1150,8 +1137,8 @@ function SearchView({
         <>
           {(result.total > 0 || (!answerRequested && !answerLoading)) && (
             <div className="search__meta">
-            <strong>{formatCount(result.total, region)}</strong> results · {result.tookMs} ms ·{' '}
-            {result.outcome}
+              <strong>{formatCount(result.total, region)}</strong> results · {result.tookMs} ms ·{' '}
+              {result.outcome}
             </div>
           )}
           <details className="search__details">
@@ -1243,7 +1230,7 @@ function SearchView({
                 ? 'Search could not be completed.'
                 : result?.outcome === 'partial'
                   ? 'Some sources could not be reached; results may be incomplete.'
-              : 'No results found.'}
+                  : 'No results found.'}
         </p>
       )}
 
@@ -1265,19 +1252,15 @@ function SearchView({
         </div>
       )}
 
-      {answersEnabled &&
-        answerQuery &&
-        searchReady &&
-        !directAnswers &&
-        !answerRequested && (
-          <button
-            type="button"
-            className="answer__cta"
-            onClick={() => runAnswer(answerQuery, false, citedUrls)}
-          >
-            Write an answer
-          </button>
-        )}
+      {answersEnabled && answerQuery && searchReady && !directAnswers && !answerRequested && (
+        <button
+          type="button"
+          className="answer__cta"
+          onClick={() => runAnswer(answerQuery, false, citedUrls)}
+        >
+          Write an answer
+        </button>
+      )}
 
       {answerError && answerRequested && (
         <p className="notice notice--error">
@@ -1286,8 +1269,8 @@ function SearchView({
         </p>
       )}
 
-      {!loading && answerLoading && hits.length > 0 && (
-        <p className="search__status">Preparing the answer…</p>
+      {!loading && answerLoading && (
+        <p className="search__status">Weaving an answer from live sources…</p>
       )}
 
       {answerRequested && answerHasProse && (
@@ -2042,8 +2025,8 @@ function AnswerCard({
           )}
 
           <p className="answer__foot">
-            {data.sources.length} source{data.sources.length === 1 ? '' : 's'} · {data.synthesizer} ·{' '}
-            {data.tookMs} ms · generated {relativeTime(data.generatedAt, region)}
+            {data.sources.length} source{data.sources.length === 1 ? '' : 's'} · {data.synthesizer}{' '}
+            · {data.tookMs} ms · generated {relativeTime(data.generatedAt, region)}
           </p>
         </>
       )}

@@ -29,9 +29,7 @@ export interface RunSearchOptions {
   engine: Searchable;
   config: AnswerConfig;
   /**
-   * `auto` keeps the default (local hits win for ordinary searches).
-   * `off` never calls the web. `force` always does, including when the
-   * local index already matched a general query.
+   * `auto` and `force` use live web sources. `off` skips live search.
    */
   web?: WebMode;
   /** Optional query expansions for focused evidence discovery. */
@@ -232,7 +230,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
           detail:
             webMode === 'off'
               ? 'web search disabled for this request'
-                  : 'web search not used for this query',
+              : 'web search not used for this query',
           missingEnv: spec.provider ? [] : spec.missingEnv,
           resultCount: 0,
         })),

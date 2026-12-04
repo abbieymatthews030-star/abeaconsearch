@@ -2,11 +2,7 @@ import type { AnswerConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { normalizeWhitespace, tokenize } from '../text.js';
 import { roundMs } from '../timing.js';
-import {
-  deniedAnswerText,
-  evaluateQueryContent,
-  looksLikeModelRefusal,
-} from './content-policy.js';
+import { deniedAnswerText, evaluateQueryContent, looksLikeModelRefusal } from './content-policy.js';
 import { clusterCandidates, looksLikeIdentityQuery, type EntityCandidate } from './evidence.js';
 import {
   queryKeywords,
@@ -243,7 +239,8 @@ export class AnswerService {
           answer: `Unverified — generated without a retrieved source:\n\n${generated.prose}`,
           claims: [],
           confidence: 'none',
-          confidenceReason: 'no sources could be retrieved; answer generated from available knowledge',
+          confidenceReason:
+            'no sources could be retrieved; answer generated from available knowledge',
           synthesizer: generated.synthesizer,
           disclaimer:
             'No source was retrieved for this query. The answer below is automatically generated and unverified.',
@@ -309,9 +306,7 @@ export class AnswerService {
         const supported = claims.filter((c) => c.supported);
         if (supported.length > 0) {
           return finish({
-            answer: claims
-              .map((c) => (c.supported ? c.text : `${c.text} (unverified)`))
-              .join(' '),
+            answer: claims.map((c) => (c.supported ? c.text : `${c.text} (unverified)`)).join(' '),
             claims,
             confidence: 'low',
             confidenceReason:
@@ -370,8 +365,7 @@ export class AnswerService {
 
     const sentinelHit =
       synthesizer !== 'extractive' &&
-      (prose.toLowerCase().replace(/[.\s]+$/, '') === LLM_SENTINEL ||
-        looksLikeModelRefusal(prose));
+      (prose.toLowerCase().replace(/[.\s]+$/, '') === LLM_SENTINEL || looksLikeModelRefusal(prose));
 
     // --- Verify citations ------------------------------------------------
     const claims = sentinelHit ? [] : this.verify(prose, retrieved);
