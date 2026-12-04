@@ -1125,7 +1125,11 @@ function SearchView({
   }
 
   return (
-    <section className="search" data-search-intent={result?.intent}>
+    <section
+      className="search"
+      data-search-intent={result?.intent}
+      data-search-synthesis={result?.synthesis}
+    >
       {searchForm}
       {investigationControls}
 
