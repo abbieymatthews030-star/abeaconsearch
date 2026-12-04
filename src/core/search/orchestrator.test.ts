@@ -113,7 +113,7 @@ describe('runUniversalSearch', () => {
     expect(result.outcome).toBe('empty');
   });
 
-  it('still returns an engine help document when the query is about it', async () => {
+  it('never returns indexed documents as universal search results', async () => {
     const engine = new SearchEngine();
     miniSearchDoc(engine);
     const result = await runUniversalSearch({
@@ -124,10 +124,11 @@ describe('runUniversalSearch', () => {
       backends: [backend('DuckDuckGo', async () => [])],
     });
 
-    expect(result.results.some((hit) => hit.id === 'minisearch-ranking-explained')).toBe(true);
+    expect(result.results).toEqual([]);
+    expect(result.local.hits).toEqual([]);
   });
 
-  it('accepts partial name prefixes from the local index', async () => {
+  it('does not use the local index when web search is disabled', async () => {
     const engine = new SearchEngine();
     engine.upsert({
       id: 'abbiey-profile',
@@ -143,7 +144,8 @@ describe('runUniversalSearch', () => {
       web: 'off',
     });
 
-    expect(result.results.map((hit) => hit.id)).toContain('abbiey-profile');
+    expect(result.results).toEqual([]);
+    expect(result.local.hits).toEqual([]);
   });
 
   it('returns the other provider when one provider fails', async () => {
@@ -386,7 +388,7 @@ describe('runUniversalSearch', () => {
     expect(result.actions.some((action) => action.id === 'add')).toBe(true);
   });
 
-  it('sorts the merged list by updatedAt and drops web hits that miss an active tag', async () => {
+  it('does not merge indexed documents into web search results', async () => {
     const engine = new SearchEngine();
     const older = engine.upsert({
       id: 'older-doc',
@@ -427,8 +429,8 @@ describe('runUniversalSearch', () => {
       ],
     });
 
-    expect(result.results.map((hit) => hit.id)).toEqual(['newer-doc', 'older-doc']);
-    expect(result.results.every((hit) => hit.updatedAt)).toBe(true);
+    expect(result.results).toEqual([]);
+    expect(result.results.every((hit) => hit.origin === 'web')).toBe(true);
 
     const oldest = await runUniversalSearch({
       query: 'beacon ranking',
@@ -437,7 +439,7 @@ describe('runUniversalSearch', () => {
       config,
       web: 'off',
     });
-    expect(oldest.results.map((hit) => hit.id)).toEqual(['older-doc', 'newer-doc']);
+    expect(oldest.results).toEqual([]);
   });
 
   it('checks the web for a general query that already has local hits', async () => {
@@ -580,7 +582,7 @@ describe('runUniversalSearch', () => {
     expect(isCloseSpelling('perfrmance', 'performance')).toBe(true);
   });
 
-  it('finds short technical queries in the local index', async () => {
+  it('does not use the local index for short technical queries', async () => {
     const engine = new SearchEngine();
     engine.upsert({
       id: 'ai-systems',
@@ -597,7 +599,8 @@ describe('runUniversalSearch', () => {
       web: 'off',
     });
 
-    expect(result.results.map((hit) => hit.id)).toContain('ai-systems');
+    expect(result.results).toEqual([]);
+    expect(result.local.hits).toEqual([]);
   });
 
   it('does not prefer a publisher domain over an equally relevant earlier hit', async () => {

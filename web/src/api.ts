@@ -287,10 +287,12 @@ export const api = {
     fresh: boolean,
     signal?: AbortSignal,
     urls?: string[],
+    webOnly = false,
   ): Promise<AnswerResponse> {
     const qs = new URLSearchParams({ q });
     if (fresh) qs.set('fresh', 'true');
     for (const url of urls ?? []) qs.append('urls', url);
+    if (webOnly) qs.set('webOnly', 'true');
     return request<AnswerResponse>(`/api/answer?${qs.toString()}`, { signal });
   },
   document(id: string): Promise<BeaconDocument> {

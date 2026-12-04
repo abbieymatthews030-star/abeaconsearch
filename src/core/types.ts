@@ -97,6 +97,8 @@ export const answerQuerySchema = z.object({
     .union([answerUrlSchema, z.array(answerUrlSchema).max(20)])
     .optional()
     .transform((v) => (v === undefined ? [] : Array.isArray(v) ? v : [v])),
+  /** Exclude local indexed documents and answer using live web sources only. */
+  webOnly: booleanParam(false),
 });
 export type AnswerQuery = z.infer<typeof answerQuerySchema>;
 

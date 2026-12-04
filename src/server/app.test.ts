@@ -158,7 +158,7 @@ describe('HTTP API', () => {
     }
   });
 
-  it('does not return an unrelated local document for a person-name query', async () => {
+  it('keeps the local index out of universal search results', async () => {
     await app.inject({
       method: 'POST',
       url: '/api/documents',
@@ -174,6 +174,7 @@ describe('HTTP API', () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.intent).toBe('person');
+    expect(body.local.hits).toEqual([]);
     expect(
       body.results.some((hit: { id: string }) => hit.id === 'minisearch-ranking-explained'),
     ).toBe(false);
@@ -225,6 +226,13 @@ describe('HTTP API', () => {
     expect(body.sources[0].url).toBe('https://fastify.dev/');
     expect(['high', 'medium', 'low', 'none']).toContain(body.confidence);
     expect(body.warnings.join(' ')).toContain('web search is not configured');
+
+    const webOnly = await app.inject({
+      method: 'GET',
+      url: '/api/answer?q=what%20is%20fastify&webOnly=true',
+    });
+    expect(webOnly.statusCode).toBe(200);
+    expect(webOnly.json().sources).toEqual([]);
   });
 
   it('returns 404 for /api/answer when answer synthesis is disabled', async () => {

@@ -60,6 +60,8 @@ export interface AnswerServiceDeps {
 export interface AnswerOptions {
   fresh?: boolean;
   signal?: AbortSignal;
+  /** Use live web sources only, excluding the local document index. */
+  webOnly?: boolean;
   /** When set, cite these URLs instead of retrieving a fresh set of pages. */
   urls?: string[];
 }
@@ -135,7 +137,7 @@ export class AnswerService {
   async answer(query: string, options: AnswerOptions = {}): Promise<AnswerResponse> {
     const normalized = normalizeWhitespace(query);
     const urls = (options.urls ?? []).map((url) => url.trim()).filter(Boolean);
-    const key = `${normalized.toLowerCase()}\n${urls.join('\n')}`;
+    const key = `${normalized.toLowerCase()}\nwebOnly:${options.webOnly === true}\n${urls.join('\n')}`;
 
     if (!options.fresh) {
       const hit = this.cache.get(key);
@@ -188,6 +190,7 @@ export class AnswerService {
       fetchImpl: this.deps.fetchImpl,
       logger: this.deps.logger,
       signal: options.signal,
+      webOnly: options.webOnly,
       pinUrls: pinned.length > 0 ? pinned : undefined,
     });
     warnings.push(...gatherWarnings);

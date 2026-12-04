@@ -1,20 +1,12 @@
 import { describeWebProviders } from '../answer/providers/web-search.js';
 import { DEFAULT_SEARCH_BUDGET_MS, type AnswerConfig } from '../config.js';
-import { highlight, makeSnippet } from '../text.js';
+import { highlight } from '../text.js';
 import { roundMs } from '../timing.js';
 import type { BeaconDocument, SearchQuery, SearchResponse } from '../types.js';
 import type { AnnotatedWebResult, WebBackend } from './fanout.js';
 import { fanOutWebSearch } from './fanout.js';
 import { buildSearchActions, detectIntent, stripQuotes } from './intent.js';
-import {
-  assessLocalHit,
-  canonicalUrl,
-  domainOf,
-  scoreMatch,
-  significantTokens,
-  titleKey,
-  isCloseSpelling,
-} from './relevance.js';
+import { canonicalUrl, domainOf, scoreMatch, significantTokens, titleKey } from './relevance.js';
 import type {
   DisplayHit,
   InvestigationOptions,
@@ -69,12 +61,8 @@ const WEB_INTENTS = new Set([
   'general',
 ]);
 
-const LOCAL_CANDIDATE_CAP = 80;
-const LOCAL_CANDIDATE_BUFFER = 40;
 const WEB_MIN_LIMIT = 8;
 const SNIPPET_MAX_CHARS = 320;
-const BODY_SCORE_SLICE = 400;
-const SUMMARY_MIN_BODY_CHARS = 40;
 function webModeOf(options: RunSearchOptions): WebMode {
   return options.web ?? 'auto';
 }
@@ -104,93 +92,15 @@ function compareRanked(sort: SearchQuery['sort'], a: Ranked, b: Ranked): number 
   return b.hit.score - a.hit.score;
 }
 
-function usefulSuggestion(query: string, suggestion: string | undefined): string | undefined {
-  if (!suggestion) return undefined;
-  const tokens = significantTokens(query);
-  const candidate = suggestion.toLowerCase();
-  if (tokens.some((term) => term === candidate || isCloseSpelling(term, candidate)))
-    return suggestion;
-  return undefined;
-}
-
-function indexHits(
-  engine: Searchable,
-  search: SearchQuery,
-  intent: ReturnType<typeof detectIntent>,
-): { ranked: Ranked[]; raw: SearchResponse } {
-  const wide = engine.search({
-    ...search,
-    limit: Math.min(LOCAL_CANDIDATE_CAP, search.limit + search.offset + LOCAL_CANDIDATE_BUFFER),
-    offset: 0,
-  });
-  const ranked: Ranked[] = [];
-  for (const hit of wide.hits) {
-    const doc = engine.get(hit.id);
-    if (!doc) continue;
-    const assessment = assessLocalHit(search.q, doc, {
-      fuzzy: search.fuzzy,
-      prefix: search.prefix,
-      intent,
-    });
-    if (!assessment.ok) continue;
-    const domain = domainOf(doc.url);
-    const plainSnippet = makeSnippet(doc.body, significantTokens(search.q));
-    ranked.push({
-      hit: {
-        id: doc.id,
-        title: hit.title,
-        url: doc.url,
-        snippet: highlight(plainSnippet, significantTokens(search.q)),
-        domain,
-        origin: 'index',
-        provider: doc.source || 'Local index',
-        score: scoreMatch(
-          search.q,
-          doc.title,
-          plainSnippet || doc.body.slice(0, BODY_SCORE_SLICE),
-          assessment.helpFactor,
-        ),
-        tags: doc.tags,
-        updatedAt: doc.updatedAt,
-      },
-      plainTitle: doc.title,
-      domain,
-      summaryReady: assessment.coverage >= 1 && doc.body.trim().length > SUMMARY_MIN_BODY_CHARS,
-    });
-  }
-  return { ranked, raw: wide };
-}
-
-function filteredLocalResponse(
-  search: SearchQuery,
-  raw: SearchResponse,
-  kept: Ranked[],
-): SearchResponse {
-  const page = kept.slice(search.offset, search.offset + search.limit);
-  const facets = { tags: {} as Record<string, number>, sources: {} as Record<string, number> };
-  for (const item of kept) {
-    for (const tag of item.hit.tags) facets.tags[tag] = (facets.tags[tag] ?? 0) + 1;
-    const source = item.hit.provider;
-    if (source) facets.sources[source] = (facets.sources[source] ?? 0) + 1;
-  }
+function emptyLocalResponse(search: SearchQuery, tookMs = 0): SearchResponse {
   return {
     query: search.q.trim(),
-    total: kept.length,
+    total: 0,
     limit: search.limit,
     offset: search.offset,
-    tookMs: raw.tookMs,
-    hits: page.map((item) => ({
-      id: item.hit.id,
-      score: item.hit.score,
-      title: item.hit.title,
-      url: item.hit.url,
-      tags: item.hit.tags,
-      source: item.hit.provider,
-      snippet: item.hit.snippet,
-      terms: significantTokens(search.q),
-    })),
-    facets,
-    suggestion: kept.length === 0 ? usefulSuggestion(search.q, raw.suggestion) : undefined,
+    tookMs,
+    hits: [],
+    facets: { tags: {}, sources: {} },
   };
 }
 
@@ -273,9 +183,8 @@ async function runTieredWebSearch(options: {
 }
 
 /**
- * Local index first, then every configured web provider when the index has
- * nothing relevant — and always for queries a document index cannot answer
- * on its own (people, companies, addresses, and open questions).
+ * Search configured web providers only. The local document index is kept
+ * separate from live search and is never used to manufacture search results.
  */
 export async function runUniversalSearch(options: RunSearchOptions): Promise<SearchEnvelope> {
   const started = performance.now();
@@ -283,52 +192,25 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
   const intent = detectIntent(query);
 
   if (!query.trim()) {
-    const local = options.engine.search({ ...options.search, q: '' });
-    const results: DisplayHit[] = local.hits.map((hit) => ({
-      id: hit.id,
-      title: hit.title,
-      url: hit.url,
-      snippet: hit.snippet,
-      domain: domainOf(hit.url),
-      origin: 'index',
-      provider: hit.source || 'Local index',
-      score: hit.score,
-      tags: hit.tags,
-      updatedAt: options.engine.get(hit.id)?.updatedAt,
-    }));
+    const local = emptyLocalResponse({ ...options.search, q: '' });
     return {
       query: '',
       intent,
-      outcome: local.total > 0 ? 'results' : 'empty',
+      outcome: 'empty',
       synthesis: 'not_applicable',
       local,
-      results,
-      total: local.total,
+      results: [],
+      total: 0,
       tookMs: roundMs(started),
-      attempted: ['Local index'],
+      attempted: [],
       queriesTried: [],
-      diagnostics: [
-        {
-          id: 'local_index',
-          label: 'Local index',
-          status: 'ok',
-          detail: `${local.total} documents`,
-          missingEnv: [],
-          resultCount: local.total,
-        },
-      ],
+      diagnostics: [],
       actions: [],
     };
   }
-  const { ranked: localRanked, raw: rawLocal } = indexHits(
-    options.engine,
-    { ...options.search, q: query },
-    intent,
-  );
-  const local = filteredLocalResponse({ ...options.search, q: query }, rawLocal, localRanked);
-
+  const local = emptyLocalResponse({ ...options.search, q: query });
   const webMode = webModeOf(options);
-  const shouldWeb = webMode !== 'off' && query.trim().length > 0 && WEB_INTENTS.has(intent);
+  const shouldWeb = webMode !== 'off' && WEB_INTENTS.has(intent);
 
   const specs = options.backends ?? describeWebProviders(options.config);
   const fan = shouldWeb
@@ -350,9 +232,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
           detail:
             webMode === 'off'
               ? 'web search disabled for this request'
-              : localRanked.length > 0
-                ? 'local results were relevant'
-                : 'web search not used for this query',
+                  : 'web search not used for this query',
           missingEnv: spec.provider ? [] : spec.missingEnv,
           resultCount: 0,
         })),
@@ -385,7 +265,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
   });
 
   const search = options.search;
-  const merged = dedupe([...localRanked, ...webRanked])
+  const merged = dedupe(webRanked)
     .filter((item) => passesFilters(item, search))
     .sort((a, b) => compareRanked(search.sort, a, b));
   const page = merged.slice(options.search.offset, options.search.offset + options.search.limit);
@@ -393,14 +273,13 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
   const localDiagnostic: SearchDiagnostic = {
     id: 'local_index',
     label: 'Local index',
-    status: 'ok',
-    detail: localRanked.length > 0 ? `${localRanked.length} relevant` : 'no relevant documents',
+    status: 'skipped',
+    detail: 'not used for universal web search',
     missingEnv: [],
-    resultCount: localRanked.length,
+    resultCount: 0,
   };
   const diagnostics = [localDiagnostic, ...fan.attempts];
   const attempted = [
-    'Local index',
     ...fan.attempts
       .filter((item) => item.status === 'ok' || item.status === 'error')
       .map((item) => item.label),

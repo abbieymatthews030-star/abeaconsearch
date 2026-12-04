@@ -780,7 +780,7 @@ function SearchView({
     setAnswerLoading(true);
     setAnswerError(null);
     api
-      .answer(q, fresh, controller.signal, fresh ? undefined : urls)
+      .answer(q, fresh, controller.signal, fresh ? undefined : urls, true)
       .then((res) => {
         setAnswer(res);
         setAnswerError(null);
@@ -794,7 +794,7 @@ function SearchView({
       });
   }, []);
 
-  const synthesis = result && result.query === answerQuery ? result.synthesis : null;
+  const searchReady = Boolean(result && result.query === answerQuery);
   const citedUrls =
     result && result.query === answerQuery
       ? result.results.map((hit) => hit.url).filter((url): url is string => Boolean(url))
@@ -806,12 +806,12 @@ function SearchView({
     setAnswerError(null);
     setAnswerRequested(false);
     setAnswerLoading(false);
-    if (torMode || !answersEnabled || !directAnswers || !answerQuery || synthesis !== 'possible')
+    if (torMode || !answersEnabled || !directAnswers || !answerQuery || !searchReady)
       return;
     runAnswer(answerQuery, false, citedUrls);
     // citedUrls is derived from `result`; depending on the array identity would refetch every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answerQuery, synthesis, answersEnabled, directAnswers, torMode, result, runAnswer]);
+  }, [answerQuery, searchReady, answersEnabled, directAnswers, torMode, result, runAnswer]);
 
   useEffect(() => {
     setPage(0);
@@ -951,7 +951,13 @@ function SearchView({
       answer.claims.length > 0),
   );
   const showEmpty = Boolean(
-    result && query.trim() && hits.length === 0 && !loading && !result.primary,
+    result &&
+      query.trim() &&
+      hits.length === 0 &&
+      !loading &&
+      !result.primary &&
+      !answerLoading &&
+      !answerHasProse,
   );
   const torIssue = torMode
     ? result?.diagnostics.find((item) => item.id === 'tor' && item.status !== 'ok')?.detail
@@ -1142,10 +1148,12 @@ function SearchView({
 
       {result && (
         <>
-          <div className="search__meta">
+          {(result.total > 0 || (!answerRequested && !answerLoading)) && (
+            <div className="search__meta">
             <strong>{formatCount(result.total, region)}</strong> results · {result.tookMs} ms ·{' '}
             {result.outcome}
-          </div>
+            </div>
+          )}
           <details className="search__details">
             <summary>Search details</summary>
             <p>
@@ -1192,7 +1200,7 @@ function SearchView({
         <p className="search__status">
           {torMode
             ? 'Searching onion sources over Tor…'
-            : 'Searching your index and available sources…'}
+            : 'Searching the web and preparing a sourced answer…'}
         </p>
       )}
 
@@ -1259,7 +1267,7 @@ function SearchView({
 
       {answersEnabled &&
         answerQuery &&
-        synthesis === 'possible' &&
+        searchReady &&
         !directAnswers &&
         !answerRequested && (
           <button
