@@ -2,11 +2,7 @@ import type { AnswerConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { normalizeWhitespace, tokenize } from '../text.js';
 import { roundMs } from '../timing.js';
-import {
-  deniedAnswerText,
-  evaluateQueryContent,
-  looksLikeModelRefusal,
-} from './content-policy.js';
+import { deniedAnswerText, evaluateQueryContent, looksLikeModelRefusal } from './content-policy.js';
 import { clusterCandidates, looksLikeIdentityQuery, type EntityCandidate } from './evidence.js';
 import {
   queryKeywords,
@@ -60,6 +56,8 @@ export interface AnswerServiceDeps {
 export interface AnswerOptions {
   fresh?: boolean;
   signal?: AbortSignal;
+  /** Use live web sources only, excluding the local document index. */
+  webOnly?: boolean;
   /** When set, cite these URLs instead of retrieving a fresh set of pages. */
   urls?: string[];
 }
@@ -135,7 +133,7 @@ export class AnswerService {
   async answer(query: string, options: AnswerOptions = {}): Promise<AnswerResponse> {
     const normalized = normalizeWhitespace(query);
     const urls = (options.urls ?? []).map((url) => url.trim()).filter(Boolean);
-    const key = `${normalized.toLowerCase()}\n${urls.join('\n')}`;
+    const key = `${normalized.toLowerCase()}\nwebOnly:${options.webOnly === true}\n${urls.join('\n')}`;
 
     if (!options.fresh) {
       const hit = this.cache.get(key);
@@ -188,6 +186,7 @@ export class AnswerService {
       fetchImpl: this.deps.fetchImpl,
       logger: this.deps.logger,
       signal: options.signal,
+      webOnly: options.webOnly,
       pinUrls: pinned.length > 0 ? pinned : undefined,
     });
     warnings.push(...gatherWarnings);
@@ -240,7 +239,8 @@ export class AnswerService {
           answer: `Unverified — generated without a retrieved source:\n\n${generated.prose}`,
           claims: [],
           confidence: 'none',
-          confidenceReason: 'no sources could be retrieved; answer generated from available knowledge',
+          confidenceReason:
+            'no sources could be retrieved; answer generated from available knowledge',
           synthesizer: generated.synthesizer,
           disclaimer:
             'No source was retrieved for this query. The answer below is automatically generated and unverified.',
@@ -306,9 +306,7 @@ export class AnswerService {
         const supported = claims.filter((c) => c.supported);
         if (supported.length > 0) {
           return finish({
-            answer: claims
-              .map((c) => (c.supported ? c.text : `${c.text} (unverified)`))
-              .join(' '),
+            answer: claims.map((c) => (c.supported ? c.text : `${c.text} (unverified)`)).join(' '),
             claims,
             confidence: 'low',
             confidenceReason:
@@ -367,8 +365,7 @@ export class AnswerService {
 
     const sentinelHit =
       synthesizer !== 'extractive' &&
-      (prose.toLowerCase().replace(/[.\s]+$/, '') === LLM_SENTINEL ||
-        looksLikeModelRefusal(prose));
+      (prose.toLowerCase().replace(/[.\s]+$/, '') === LLM_SENTINEL || looksLikeModelRefusal(prose));
 
     // --- Verify citations ------------------------------------------------
     const claims = sentinelHit ? [] : this.verify(prose, retrieved);

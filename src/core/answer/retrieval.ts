@@ -51,6 +51,8 @@ export interface GatherDeps {
   fetchImpl?: typeof fetch;
   logger?: Logger;
   signal?: AbortSignal;
+  /** Exclude indexed documents when answering a live web-search query. */
+  webOnly?: boolean;
   /**
    * URLs from the search the reader is looking at. When set, those documents
    * are the only sources — a second web search is not run.
@@ -142,7 +144,7 @@ async function gatherPinned(
   // do not pay N × (robots + HTML) sequentially.
   const settled = await Promise.all(
     unique.map(async (raw) => {
-      const doc = docByUrl(deps.engine, raw);
+      const doc = deps.webOnly ? undefined : docByUrl(deps.engine, raw);
       if (doc) {
         const source = sourceFromDocument(query, doc, deps);
         if (source) return { ok: true as const, source };
@@ -247,7 +249,9 @@ export async function gatherSources(query: string, deps: GatherDeps): Promise<Ga
   const warnings: string[] = [];
   const { config } = deps;
 
-  const indexSources = fromIndex(query, deps, Math.max(3, Math.ceil(config.maxSources / 2)));
+  const indexSources = deps.webOnly
+    ? []
+    : fromIndex(query, deps, Math.max(3, Math.ceil(config.maxSources / 2)));
 
   let webSources: RetrievedSource[] = [];
   const providers = deps.webSearch ?? [];

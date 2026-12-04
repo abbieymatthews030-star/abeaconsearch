@@ -482,8 +482,8 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       if (!ctx.answerService || !config.answer.enabled) {
         throw new HttpError(404, 'answer synthesis is disabled');
       }
-      const { q, fresh, urls } = answerQuerySchema.parse(request.query);
-      return ctx.answerService.answer(q, { fresh, urls });
+      const { q, fresh, urls, webOnly } = answerQuerySchema.parse(request.query);
+      return ctx.answerService.answer(q, { fresh, urls, webOnly });
     });
 
     // --- Settings ---------------------------------------------------------

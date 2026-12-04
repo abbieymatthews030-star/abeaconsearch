@@ -145,6 +145,23 @@ describe('AnswerService', () => {
     expect(res.sources[0]?.live).toBe(false);
   });
 
+  it('keeps the local index out of live-search answers, including cached queries', async () => {
+    const service = new AnswerService({
+      engine: engineWith([PENGUIN_DOC]),
+      config: answerConfig(),
+      userAgent: 'test',
+      webSearch: null,
+      synthesizers: [],
+    });
+
+    const indexed = await service.answer('where do penguins live');
+    const webOnly = await service.answer('where do penguins live', { webOnly: true });
+
+    expect(indexed.sources).toHaveLength(1);
+    expect(webOnly.sources).toEqual([]);
+    expect(webOnly.warnings.join(' ')).toContain('web search is not configured');
+  });
+
   it('uses a configured LLM synthesizer and verifies its citations', async () => {
     const llm: LlmSynthesizer = {
       name: 'StubLLM',
