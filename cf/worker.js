@@ -20,7 +20,7 @@ const READY_INTERVAL_MS = 200;
  * container that is already running. The Durable Object compares it with the
  * value stored in its own storage and restarts the container when they differ.
  */
-const CONTAINER_REVISION = '2026-12-03.2';
+const CONTAINER_REVISION = '2026-12-05.1';
 
 /** Secrets and runtime settings copied from the Worker into the container. */
 const PASSTHROUGH = [
@@ -161,6 +161,12 @@ export class BeaconContainer extends DurableObject {
 
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.hostname === 'www.abeaconsearch.com' || (url.hostname === 'abeaconsearch.com' && url.protocol === 'http:')) {
+      url.hostname = 'abeaconsearch.com';
+      url.protocol = 'https:';
+      return Response.redirect(url.toString(), 308);
+    }
     return env.BEACON_CONTAINER.getByName('primary').fetch(request);
   },
 };

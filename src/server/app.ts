@@ -69,6 +69,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     logController: new LogController({ disableRequestLogging: quietRequests }),
   });
 
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.hostname === 'www.abeaconsearch.com') {
+      return reply.code(308).header('Location', 'https://abeaconsearch.com' + request.url).send();
+    }
+  });
   registerErrorHandler(app);
   await app.register(cors, { origin: config.corsOrigin });
 
@@ -169,9 +174,6 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   if (hasWebBuild) {
     await app.register(fastifyStatic, { root: config.webDir, wildcard: false });
     app.setNotFoundHandler((request, reply) => {
-      if (request.method === 'GET' && !request.url.startsWith('/api')) {
-        return reply.type('text/html').sendFile('index.html');
-      }
       return reply
         .status(404)
         .send({ error: 'not_found', message: `Route ${request.url} not found` });
