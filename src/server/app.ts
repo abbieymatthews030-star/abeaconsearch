@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
@@ -35,6 +35,112 @@ const PLACEHOLDER_PAGE = `<!doctype html>
 <li><code>POST /api/crawl</code> — <code>{ "url": "https://example.com" }</code></li>
 </ul>
 </body></html>`;
+
+interface SpaPage {
+  title: string;
+  description: string;
+  robots: 'index,follow' | 'noindex,follow';
+  /** Canonical path; `/search` maps to `/` to avoid a duplicate landing page. */
+  canonicalPath: string;
+}
+
+const SPA_PAGES: Record<string, SpaPage> = {
+  '/search': {
+    title: 'Search · {site}',
+    description:
+      'Search the live web across 13 keyless sources at once and get cited answers. No account required.',
+    robots: 'noindex,follow',
+    canonicalPath: '/',
+  },
+  '/history': {
+    title: 'Search history · {site}',
+    description: 'Your search history is stored only in this browser.',
+    robots: 'noindex,follow',
+    canonicalPath: '/history',
+  },
+  '/about': {
+    title: 'About {site}',
+    description:
+      '{site} is an open-source metasearch engine with real-time multi-source results, cited answers, and no ads or account.',
+    robots: 'index,follow',
+    canonicalPath: '/about',
+  },
+  '/privacy': {
+    title: 'Privacy · {site}',
+    description:
+      'What {site} stores, which third-party requests a query makes, and what Tor mode does and does not hide.',
+    robots: 'index,follow',
+    canonicalPath: '/privacy',
+  },
+  '/settings': {
+    title: 'Settings · {site}',
+    description: 'Appearance, search, source and privacy settings.',
+    robots: 'noindex,follow',
+    canonicalPath: '/settings',
+  },
+};
+
+const SPA_ALIASES: Record<string, string> = { '/docs': '/about' };
+
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** Fill the built app shell with page-specific title / description / social tags. */
+function renderSpaShell(
+  shell: string,
+  page: SpaPage,
+  canonicalUrl: string,
+  siteName: string,
+): string {
+  const title = escapeAttribute(page.title.replace(/\{site\}/g, siteName));
+  const description = escapeAttribute(page.description.replace(/\{site\}/g, siteName));
+  const canonical = escapeAttribute(canonicalUrl);
+  return shell
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`)
+    .replace(
+      /<meta\s+name="description"[\s\S]*?>/i,
+      `<meta name="description" content="${description}" />`,
+    )
+    .replace(/<meta\s+name="robots"[^>]*>/i, `<meta name="robots" content="${page.robots}" />`)
+    .replace(/<link\s+rel="canonical"[^>]*>/i, `<link rel="canonical" href="${canonical}" />`)
+    .replace(/<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${title}" />`)
+    .replace(
+      /<meta\s+property="og:description"[\s\S]*?>/i,
+      `<meta property="og:description" content="${description}" />`,
+    )
+    .replace(/<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${canonical}" />`)
+    .replace(
+      /<meta\s+name="twitter:title"[^>]*>/i,
+      `<meta name="twitter:title" content="${title}" />`,
+    )
+    .replace(
+      /<meta\s+name="twitter:description"[\s\S]*?>/i,
+      `<meta name="twitter:description" content="${description}" />`,
+    );
+}
+
+function acceptsHtml(accept: string | undefined): boolean {
+  return typeof accept === 'string' && accept.includes('text/html');
+}
+
+function notFoundHtml(): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Page not found · Beacon Search</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,follow">
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:34rem;margin:5rem auto;padding:0 1.5rem;color:#f7f6f2;background:#0c0c0d}a{color:#c9b458}</style>
+</head><body>
+<h1>Page not found</h1>
+<p>That page does not exist on this Beacon instance.</p>
+<p><a href="/">Search Beacon</a> · <a href="/about">About</a> · <a href="/privacy">Privacy</a></p>
+</body></html>`;
+}
+
 
 /** Construct a fully wired Fastify server. Does not start listening. */
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -214,8 +320,39 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   const hasWebBuild = existsSync(path.join(config.webDir, 'index.html'));
   if (hasWebBuild) {
+    const shell = readFileSync(path.join(config.webDir, 'index.html'), 'utf8');
+    const siteBase = (config.site.url || 'https://abeaconsearch.com').replace(/\/+$/, '');
     await app.register(fastifyStatic, { root: config.webDir, wildcard: false });
+    const withTrailingSlash = (p: string) => (p === '/' ? [p] : [p, `${p}/`]);
+    for (const route of Object.keys(SPA_ALIASES).flatMap(withTrailingSlash)) {
+      app.get(route, async (request, reply) => {
+        const urlPath = request.url.split('?')[0] ?? '';
+        return reply
+          .code(301)
+          .header('location', SPA_ALIASES[urlPath.replace(/\/+$/, '')] ?? '/')
+          .send();
+      });
+    }
+    // Real paths for the SPA tabs so deep links and crawlers get page-specific
+    // titles and social tags instead of the generic landing metadata.
+    for (const route of Object.keys(SPA_PAGES).flatMap(withTrailingSlash)) {
+      app.get(route, async (request, reply) => {
+        const urlPath = (request.url.split('?')[0] ?? '').replace(/\/+$/, '') || '/';
+        const page = SPA_PAGES[urlPath];
+        if (!page) return reply.callNotFound();
+        return reply
+          .type('text/html; charset=utf-8')
+          .header('cache-control', 'public, max-age=0, must-revalidate')
+          .send(
+            renderSpaShell(shell, page, `${siteBase}${page.canonicalPath}`, config.site.name),
+          );
+      });
+    }
     app.setNotFoundHandler((request, reply) => {
+      const urlPath = request.url.split('?')[0] ?? '';
+      if (!urlPath.startsWith('/api/') && acceptsHtml(request.headers.accept)) {
+        return reply.code(404).type('text/html; charset=utf-8').send(notFoundHtml());
+      }
       return reply
         .status(404)
         .send({ error: 'not_found', message: `Route ${request.url} not found` });

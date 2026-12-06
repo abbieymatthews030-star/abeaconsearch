@@ -3,6 +3,10 @@ dist/
 web/dist/
 coverage/
 data/
+.tmp-e2e/
+test-results/
+playwright-report/
+blob-report/
 *.local
 .env
 .env.*

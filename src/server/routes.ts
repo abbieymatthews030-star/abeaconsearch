@@ -6,6 +6,7 @@ import { crawl } from '../core/crawler.js';
 import { CalculationError, evaluateExpression } from '../core/lookups/calculator.js';
 import { lookupDomain } from '../core/lookups/domain.js';
 import { lookupIp } from '../core/lookups/ip.js';
+import { endpointLatency } from '../core/metrics.js';
 import type { PlateChecker } from '../core/plate/checker.js';
 import { plateCheckToDocument } from '../core/plate/index.js';
 import { ProbeCache, listProviders, testProvider } from '../core/providers.js';
@@ -18,6 +19,7 @@ import {
 import { runUniversalSearch } from '../core/search/orchestrator.js';
 import type { RuntimeSettingsStore } from '../core/runtime-settings.js';
 import type { PersistentEngine } from '../core/store.js';
+import { roundMs } from '../core/timing.js';
 import {
   browseOnion,
   getTorStatus,
@@ -349,7 +351,14 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
     // configured web provider. Domain / IP / plate / calculation cards still
     // attach alongside the result list. With `tor=true`, clearnet search is
     // skipped and results come only from onion / Tor-directory sources.
-    app.get('/query', async (request): Promise<UniversalQueryResponse> => {
+    app.get('/query', async (request, reply): Promise<UniversalQueryResponse> => {
+      const startedAt = performance.now();
+      const finish = (payload: UniversalQueryResponse): UniversalQueryResponse => {
+        const ms = roundMs(startedAt);
+        endpointLatency.query.record(ms);
+        reply.header('server-timing', `query;dur=${ms}`);
+        return payload;
+      };
       const query = universalQuerySchema.parse(request.query);
       if (query.tor) {
         // Tie the upstream Tor work to the client connection: if the browser
@@ -358,7 +367,9 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         const onClose = () => controller.abort();
         request.raw.on('close', onClose);
         try {
-          return await runTorQuery(ctx, query.q, query.limit, query.offset, controller.signal);
+          return finish(
+            await runTorQuery(ctx, query.q, query.limit, query.offset, controller.signal),
+          );
         } finally {
           request.raw.off('close', onClose);
         }
@@ -388,14 +399,14 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       if (classified.kind === 'plate') {
         const envelope = await searchPromise;
         const primary = await resolvePrimary(classified, config, plateChecker, engine);
-        return { ...envelope, kind: classified.kind, primary, ...note };
+        return finish({ ...envelope, kind: classified.kind, primary, ...note });
       }
       const [envelope, primary] = await Promise.all([
         searchPromise,
         resolvePrimary(classified, config, plateChecker, engine),
       ]);
 
-      return { ...envelope, kind: classified.kind, primary, ...note };
+      return finish({ ...envelope, kind: classified.kind, primary, ...note });
     });
 
     app.get('/tor/status', async (): Promise<TorStatus> => {
@@ -456,12 +467,17 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       return { query: q.trim(), suggestions: engine.suggest(q, limit) };
     });
 
-    app.get('/answer', async (request) => {
+    app.get('/answer', async (request, reply) => {
       if (!ctx.answerService || !config.answer.enabled) {
         throw new HttpError(404, 'answer synthesis is disabled');
       }
       const { q, fresh, urls, webOnly } = answerQuerySchema.parse(request.query);
-      return ctx.answerService.answer(q, { fresh, urls, webOnly });
+      const startedAt = performance.now();
+      const result = await ctx.answerService.answer(q, { fresh, urls, webOnly });
+      const ms = roundMs(startedAt);
+      endpointLatency.answer.record(ms);
+      reply.header('server-timing', `answer;dur=${ms}`);
+      return result;
     });
 
     // --- Settings ---------------------------------------------------------
@@ -529,6 +545,10 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         lastPersistedAt: stats.lastPersistedAt,
         lastPersistError: persistError,
         providers,
+        latency: {
+          query: endpointLatency.query.snapshot(),
+          answer: endpointLatency.answer.snapshot(),
+        },
       };
     });
 

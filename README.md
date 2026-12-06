@@ -352,6 +352,7 @@ web/             React + Vite single-page UI
 | `npm start`            | Run the compiled server                             |
 | `npm run start:mcp`    | Run the compiled MCP server                         |
 | `npm test`             | Run the Vitest suite                                |
+| `npm run test:e2e`     | Playwright E2E against the production build         |
 | `npm run lint`         | ESLint                                              |
 | `npm run typecheck`    | `tsc --noEmit`                                      |
 | `npm run cli -- <cmd>` | Run the CLI from source                             |

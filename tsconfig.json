@@ -24,6 +24,6 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src", "web/src", "*.config.ts"],
+  "include": ["src", "web/src", "e2e", "*.config.ts"],
   "exclude": ["node_modules", "dist", "web/dist", "coverage"]
 }

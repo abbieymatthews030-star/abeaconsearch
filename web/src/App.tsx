@@ -347,11 +347,71 @@ function countConnectedSources(health: HealthResponse | null): number {
 
 const TAB_IDS: Tab[] = ['search', 'history', 'about', 'privacy', 'settings'];
 
+const TAB_PATHS: Record<Tab, string> = {
+  search: '/search',
+  history: '/history',
+  about: '/about',
+  privacy: '/privacy',
+  settings: '/settings',
+};
+
+const TAB_META: Record<Tab, { title: string; description: string; robots: string }> = {
+  search: {
+    title: 'Search · {site}',
+    description:
+      'Search the live web across 13 keyless sources at once and get cited answers. No account required.',
+    robots: 'noindex,follow',
+  },
+  history: {
+    title: 'Search history · {site}',
+    description: 'Your search history is stored only in this browser.',
+    robots: 'noindex,follow',
+  },
+  about: {
+    title: 'About {site}',
+    description:
+      '{site} is an open-source metasearch engine with real-time multi-source results, cited answers, and no ads or account.',
+    robots: 'index,follow',
+  },
+  privacy: {
+    title: 'Privacy · {site}',
+    description:
+      'What {site} stores, which third-party requests a query makes, and what Tor mode does and does not hide.',
+    robots: 'index,follow',
+  },
+  settings: {
+    title: 'Settings · {site}',
+    description: 'Appearance, search, source and privacy settings.',
+    robots: 'noindex,follow',
+  },
+};
+
 function tabFromHash(hash: string): Tab {
   const raw = hash.replace(/^#/, '');
   // `#docs` was the old About route — keep bookmarks working.
   const id = (raw === 'docs' ? 'about' : raw) as Tab;
   return TAB_IDS.includes(id) ? id : 'search';
+}
+
+function tabFromPath(pathname: string): Tab | null {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (normalized === '/docs') return 'about';
+  return TAB_IDS.find((id) => TAB_PATHS[id] === normalized) ?? null;
+}
+
+function tabFromLocation(): Tab {
+  if (typeof window === 'undefined') return 'search';
+  return tabFromPath(window.location.pathname) ?? tabFromHash(window.location.hash);
+}
+
+function setNamedMeta(name: string, content: string): void {
+  let tag = document.querySelector(`meta[name="${name}"]`);
+  if (!tag) {
+    tag = document.createElement('meta');
+    tag.setAttribute('name', name);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute('content', content);
 }
 
 function initialQueryFromUrl(): string {
@@ -396,9 +456,7 @@ function HeaderClock(): JSX.Element {
 }
 
 export function App(): JSX.Element {
-  const [tab, setTab] = useState<Tab>(() =>
-    typeof window !== 'undefined' ? tabFromHash(window.location.hash) : 'search',
-  );
+  const [tab, setTab] = useState<Tab>(() => tabFromLocation());
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [input, setInput] = useState(() => initialQueryFromUrl());
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
@@ -408,13 +466,22 @@ export function App(): JSX.Element {
 
   const selectTab = useCallback((id: Tab) => {
     setTab(id);
-    if (typeof window !== 'undefined') window.location.hash = id;
+    if (typeof window === 'undefined') return;
+    const nextPath = TAB_PATHS[id];
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({ tab: id }, '', nextPath);
+    }
+    window.requestAnimationFrame(() => document.getElementById('main-content')?.focus());
   }, []);
 
   useEffect(() => {
-    const onHash = () => setTab(tabFromHash(window.location.hash));
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    const onNavigate = () => setTab(tabFromLocation());
+    window.addEventListener('popstate', onNavigate);
+    window.addEventListener('hashchange', onNavigate);
+    return () => {
+      window.removeEventListener('popstate', onNavigate);
+      window.removeEventListener('hashchange', onNavigate);
+    };
   }, []);
 
   const refreshHealth = useCallback(() => {
@@ -473,8 +540,7 @@ export function App(): JSX.Element {
   const runFromHistory = (query: string) => {
     setInput(query);
     setPendingQuery(query);
-    setTab('search');
-    if (typeof window !== 'undefined') window.location.hash = 'search';
+    selectTab('search');
   };
 
   const connectedSources = countConnectedSources(health);
@@ -522,10 +588,20 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    document.title = siteName;
-    const meta = document.querySelector('meta[name="application-name"]');
-    if (meta) meta.setAttribute('content', siteName);
-  }, [siteName]);
+    const meta = TAB_META[tab];
+    document.title = meta.title.replace('{site}', siteName);
+    setNamedMeta('description', meta.description.replace('{site}', siteName));
+    setNamedMeta('robots', meta.robots);
+    const canonical = document.querySelector('link[rel="canonical"]');
+    if (canonical) {
+      canonical.setAttribute(
+        'href',
+        `${window.location.origin}${tab === 'search' ? '/' : TAB_PATHS[tab]}`,
+      );
+    }
+    const app = document.querySelector('meta[name="application-name"]');
+    if (app) app.setAttribute('content', siteName);
+  }, [tab, siteName]);
 
   useEffect(() => {
     applyDocumentChrome(colorTheme, textSize);
@@ -547,6 +623,9 @@ export function App(): JSX.Element {
     >
       <div className="app__glow" aria-hidden />
       <div className="app__grid" aria-hidden />
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
       <header className="app__header">
         <HeaderClock />
         {!isHome && (
@@ -620,7 +699,7 @@ export function App(): JSX.Element {
         )}
       </header>
 
-      <main className="app__main">
+      <main className="app__main" id="main-content" tabIndex={-1}>
         {tab === 'search' && (
           <SearchView
             input={input}
@@ -1202,7 +1281,7 @@ function SearchView({
       {currentResult && (
         <>
           {(currentResult.total > 0 || (!answerRequested && !answerLoading)) && (
-            <div className="search__meta">
+            <div className="search__meta" aria-live="polite">
               <strong>{formatCount(currentResult.total, region)}</strong> results ·{' '}
               {currentResult.tookMs} ms · {currentResult.outcome}
             </div>
@@ -1265,7 +1344,7 @@ function SearchView({
       )}
 
       {loading && query.trim() && (
-        <p className="search__status">
+        <p className="search__status" role="status">
           {torMode
             ? 'Searching onion sources over Tor…'
             : 'Searching the web and preparing a sourced answer…'}
@@ -1277,6 +1356,7 @@ function SearchView({
           loading && result && result.query !== query.trim() ? 'results results--stale' : 'results'
         }
         aria-busy={loading}
+        aria-label="Search results"
       >
         {hits.map((hit) => (
           <li key={hit.id} className="result" data-search-score={hit.score}>

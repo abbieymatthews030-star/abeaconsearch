@@ -42,6 +42,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Real deep links and SEO:** `/about`, `/privacy`, `/history`, `/settings` and
+  `/search` now render the app shell with page-specific titles, descriptions,
+  robots and canonical URLs (plus a `/docs` → `/about` redirect). Client
+  navigation uses the History API with back/forward support, old `#hash`
+  bookmarks still work, unknown HTML paths get a themed HTML 404, and `/api/*`
+  keeps returning JSON 404s. Sitemap and robots rules updated.
+- **Latency visibility:** `/api/query` and `/api/answer` emit a
+  `Server-Timing` header and feed bounded rolling p50/p95/max windows exposed
+  in `/api/diagnostics` (admin-gated), so the 6s search budget can be checked
+  against real traffic.
+- **Accessibility pass:** skip-to-content link, main landmark focus on tab
+  changes, labelled result list, and polite live regions for search progress,
+  result counts and empty/partial states.
 - **Faster live search:** `/api/query` no longer waits for every web backend.
   A shared search budget (`BEACON_SEARCH_BUDGET_MS`, default 6s) aborts slow
   providers; everyday queries use a fast tier (Brave / Tavily / SearXNG /

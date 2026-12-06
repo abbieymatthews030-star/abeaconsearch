@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance, InjectOptions } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../core/config.js';
 import { createLogger } from '../core/logger.js';
 import { PersistentEngine } from '../core/store.js';
@@ -540,5 +540,122 @@ describe('HTTP API', () => {
     expect(typeof body.uptimeSeconds).toBe('number');
     expect(typeof body.checkedAt).toBe('string');
     expect(Array.isArray(body.providers)).toBe(true);
+  });
+
+  it('records query latency and exposes it through Server-Timing and diagnostics', async () => {
+    const query = await app.inject({ method: 'GET', url: '/api/query?q=latency+sample' });
+    expect(query.statusCode).toBe(200);
+    expect(query.headers['server-timing']).toMatch(/^query;dur=\d/);
+
+    const diag = await app.inject({ method: 'GET', url: '/api/diagnostics' });
+    const latency = diag.json().latency;
+    expect(latency.query.count).toBeGreaterThan(0);
+    expect(typeof latency.query.p95).toBe('number');
+    expect(typeof latency.answer.count).toBe('number');
+  });
+});
+
+describe('SPA deep links, metadata and HTML 404s', () => {
+  let app: FastifyInstance;
+  let dir: string;
+
+  const SHELL = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Default title</title>
+<meta name="description" content="default description" />
+<meta name="robots" content="index,follow" />
+<link rel="canonical" href="https://example.test/" />
+<meta property="og:title" content="default" />
+<meta property="og:description" content="default description" />
+<meta property="og:url" content="https://example.test/" />
+<meta name="twitter:title" content="default" />
+<meta name="twitter:description" content="default description" />
+<script src="/theme-init.js"></script>
+</head><body><div id="root"></div></body></html>`;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'beacon-spa-'));
+    await writeFile(path.join(dir, 'index.html'), SHELL, 'utf8');
+    const config = loadConfig({
+      dataDir: dir,
+      indexFile: path.join(dir, 'index.json'),
+      webDir: dir,
+      site: { url: 'https://example.test' },
+      logLevel: 'silent',
+      persistDebounceMs: 0,
+    });
+    const engine = new PersistentEngine({ indexFile: config.indexFile, debounceMs: 0 });
+    await engine.load();
+    app = await buildApp({ config, engine });
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('serves a real /about page with its own title and canonical URL', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/about',
+      headers: { accept: 'text/html' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.body).toContain('<title>About Beacon Search</title>');
+    expect(res.body).toContain('content="index,follow"');
+    expect(res.body).toContain('<link rel="canonical" href="https://example.test/about" />');
+  });
+
+  it('keeps /search canonical to the landing page and marks it noindex', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/search',
+      headers: { accept: 'text/html' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('<title>Search · Beacon Search</title>');
+    expect(res.body).toContain('content="noindex,follow"');
+    expect(res.body).toContain('<link rel="canonical" href="https://example.test/" />');
+  });
+
+  it('accepts trailing slashes on SPA routes', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/privacy/',
+      headers: { accept: 'text/html' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('<title>Privacy · Beacon Search</title>');
+  });
+
+  it('redirects the legacy /docs alias to /about', async () => {
+    const res = await app.inject({ method: 'GET', url: '/docs' });
+    expect(res.statusCode).toBe(301);
+    expect(res.headers.location).toBe('/about');
+  });
+
+  it('returns an HTML 404 for unknown HTML routes and JSON for the API', async () => {
+    const html = await app.inject({
+      method: 'GET',
+      url: '/not-a-page',
+      headers: { accept: 'text/html' },
+    });
+    expect(html.statusCode).toBe(404);
+    expect(html.headers['content-type']).toContain('text/html');
+    expect(html.body).toContain('Page not found');
+
+    const json = await app.inject({
+      method: 'GET',
+      url: '/not-a-page',
+      headers: { accept: 'application/json' },
+    });
+    expect(json.statusCode).toBe(404);
+    expect(json.json().error).toBe('not_found');
+
+    const api = await app.inject({ method: 'GET', url: '/api/not-a-page' });
+    expect(api.statusCode).toBe(404);
+    expect(api.json().error).toBe('not_found');
   });
 });
