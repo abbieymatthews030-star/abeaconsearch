@@ -490,6 +490,8 @@ export function App(): JSX.Element {
           enabled: false,
           socksUrl: '',
           reachable: false,
+          searchable: false,
+          status: 'unreachable',
           error: 'Could not reach Tor status endpoint',
           checkedAt: new Date().toISOString(),
         }),
@@ -594,9 +596,14 @@ export function App(): JSX.Element {
           <p className="tor-status" role="status">
             {torStatus == null
               ? 'Checking Tor SOCKS…'
-              : torStatus.reachable
-                ? `Tor circuit ready${torStatus.exitIp ? ` · exit ${torStatus.exitIp}` : ''}`
-                : `Tor offline — ${torStatus.error ?? 'start the Tor sidecar or a local SOCKS proxy'}`}
+              : !torStatus.enabled
+                ? 'Tor is disabled on this instance.'
+                : !torStatus.reachable
+                  ? `Tor offline — ${torStatus.error ?? 'start the Tor sidecar or a local SOCKS proxy'}`
+                  : !torStatus.searchable
+                    ? (torStatus.error ??
+                      'Tor circuit is up, but onion search is unavailable. Results may be limited.')
+                    : `Tor circuit ready · onion search available${torStatus.exitIp ? ` · exit ${torStatus.exitIp}` : ''}`}
           </p>
         )}
       </header>
@@ -718,6 +725,7 @@ function SearchView({
   const answerQuery = useDebounced(input.trim(), 900);
   const historyQuery = useDebounced(input.trim(), 1500);
   const abortRef = useRef<AbortController | null>(null);
+  const searchSeq = useRef(0);
   const lastRecordedRef = useRef<string | null>(null);
 
   const suggestQuery = useDebounced(input, 120);
@@ -817,6 +825,7 @@ function SearchView({
 
   useEffect(() => {
     abortRef.current?.abort();
+    const seq = ++searchSeq.current;
     if (!query.trim()) {
       setLoading(false);
       setResult(null);
@@ -825,6 +834,11 @@ function SearchView({
     }
     const controller = new AbortController();
     abortRef.current = controller;
+    // Drop any result from a different query immediately, so cards, counts
+    // and diagnostics can never mix two searches. A result for the same query
+    // (pagination, re-submit) stays visible while it refreshes.
+    setResult((prev) => (prev && prev.query === query.trim() ? prev : null));
+    setError(null);
     setLoading(true);
     const webParam: 'force' | 'off' | undefined = torMode
       ? 'off'
@@ -851,16 +865,18 @@ function SearchView({
         controller.signal,
       )
       .then((res) => {
+        if (seq !== searchSeq.current || controller.signal.aborted) return;
         setResult(res);
         setError(null);
       })
       .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
+        if (seq !== searchSeq.current || controller.signal.aborted) return;
         setResult(null);
         setError(err instanceof Error ? err.message : 'Search failed');
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (seq !== searchSeq.current || controller.signal.aborted) return;
+        setLoading(false);
       });
     return () => controller.abort();
   }, [
@@ -928,28 +944,34 @@ function SearchView({
     setActiveSuggestion(-1);
   };
 
-  const hits = result?.results ?? [];
-  const totalPages = result ? Math.max(1, Math.ceil(result.total / resultsPerPage)) : 1;
+  // Rendering is keyed to the query currently in flight — never to whatever
+  // response happened to arrive last.
+  const currentResult = result && result.query === query.trim() ? result : null;
+  const currentAnswer = answer && answer.query === query.trim() && currentResult ? answer : null;
+  const hits = currentResult?.results ?? [];
+  const totalPages = currentResult
+    ? Math.max(1, Math.ceil(currentResult.total / resultsPerPage))
+    : 1;
   // Always show the answer card when we have prose — including knowledge
   // fallbacks (confidence "none") and the narrow deny-list response.
   const answerHasProse = Boolean(
-    answer &&
-    (answer.denied ||
-      answer.answer.trim().length > 0 ||
-      (answer.candidates?.length ?? 0) > 0 ||
-      answer.claims.length > 0),
+    currentAnswer &&
+    (currentAnswer.denied ||
+      currentAnswer.answer.trim().length > 0 ||
+      (currentAnswer.candidates?.length ?? 0) > 0 ||
+      currentAnswer.claims.length > 0),
   );
   const showEmpty = Boolean(
-    result &&
+    currentResult &&
     query.trim() &&
     hits.length === 0 &&
     !loading &&
-    !result.primary &&
+    !currentResult.primary &&
     !answerLoading &&
     !answerHasProse,
   );
   const torIssue = torMode
-    ? result?.diagnostics.find((item) => item.id === 'tor' && item.status !== 'ok')?.detail
+    ? currentResult?.diagnostics.find((item) => item.id === 'tor' && item.status !== 'ok')?.detail
     : undefined;
   // Use live input (not debounced query) so home/hero exits as soon as the
   // shell leaves `data-stage="home"` — avoids duplicate brand chrome while typing.
@@ -1127,34 +1149,54 @@ function SearchView({
   return (
     <section
       className="search"
-      data-search-intent={result?.intent}
-      data-search-synthesis={result?.synthesis}
+      data-search-intent={currentResult?.intent}
+      data-search-synthesis={currentResult?.synthesis}
     >
       {searchForm}
       {investigationControls}
 
-      {error && <p className="notice notice--error">{error}</p>}
+      {error && (
+        <p className="notice notice--error">
+          {error}{' '}
+          <button type="button" className="btn" onClick={() => setRetryNonce((n) => n + 1)}>
+            Retry
+          </button>
+        </p>
+      )}
 
-      {result?.primary && <PrimaryCard primary={result.primary} />}
+      {torMode && torIssue && hits.length > 0 && (
+        <p className="notice" role="status">
+          Partial Tor results — {torIssue}
+        </p>
+      )}
 
-      {result && (
+      {currentResult?.ambiguous && currentResult.queryNote && (
+        <p className="notice" role="status">
+          {currentResult.queryNote}
+        </p>
+      )}
+
+      {currentResult?.primary && <PrimaryCard primary={currentResult.primary} />}
+
+      {currentResult && (
         <>
-          {(result.total > 0 || (!answerRequested && !answerLoading)) && (
+          {(currentResult.total > 0 || (!answerRequested && !answerLoading)) && (
             <div className="search__meta">
-              <strong>{formatCount(result.total, region)}</strong> results · {result.tookMs} ms ·{' '}
-              {result.outcome}
+              <strong>{formatCount(currentResult.total, region)}</strong> results ·{' '}
+              {currentResult.tookMs} ms · {currentResult.outcome}
             </div>
           )}
           <details className="search__details">
             <summary>Search details</summary>
             <p>
-              Sources tried: {result.attempted.length > 0 ? result.attempted.join(', ') : 'none'}
+              Sources tried:{' '}
+              {currentResult.attempted.length > 0 ? currentResult.attempted.join(', ') : 'none'}
             </p>
-            {result.queriesTried.length > 0 && (
-              <p>Queries tried: {result.queriesTried.join(' · ')}</p>
+            {currentResult.queriesTried.length > 0 && (
+              <p>Queries tried: {currentResult.queriesTried.join(' · ')}</p>
             )}
             <ul>
-              {result.diagnostics.map((item) => (
+              {currentResult.diagnostics.map((item) => (
                 <li key={item.id}>
                   {item.label}: {item.status} — {item.detail}
                   {item.tookMs !== undefined ? ` (${item.tookMs} ms)` : ''}
@@ -1163,11 +1205,13 @@ function SearchView({
                 </li>
               ))}
             </ul>
-            {result.actions.some((action) => action.query && action.query !== result.query) && (
+            {currentResult.actions.some(
+              (action) => action.query && action.query !== currentResult.query,
+            ) && (
               <div className="search__refinements">
                 <span>Try:</span>
-                {result.actions
-                  .filter((action) => action.query && action.query !== result.query)
+                {currentResult.actions
+                  .filter((action) => action.query && action.query !== currentResult.query)
                   .map((action) => {
                     const actionQuery = action.query;
                     if (!actionQuery) return null;
@@ -1228,17 +1272,17 @@ function SearchView({
         <p className="search__empty" role="status">
           {torIssue
             ? 'Tor search is unavailable.'
-            : result?.outcome === 'unconfigured'
+            : currentResult?.outcome === 'unconfigured'
               ? 'No search sources are connected.'
-              : result?.outcome === 'error'
+              : currentResult?.outcome === 'error'
                 ? 'Search could not be completed.'
-                : result?.outcome === 'partial'
+                : currentResult?.outcome === 'partial'
                   ? 'Some sources could not be reached; results may be incomplete.'
                   : 'No results found.'}
         </p>
       )}
 
-      {result && result.total > resultsPerPage && (
+      {currentResult && currentResult.total > resultsPerPage && (
         <div className="pager">
           <button type="button" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
             ← Previous
@@ -1279,7 +1323,7 @@ function SearchView({
 
       {answerRequested && answerHasProse && (
         <AnswerCard
-          data={answer}
+          data={currentAnswer}
           loading={answerLoading}
           citationsVisible={citationsVisible}
           region={region}
@@ -1911,6 +1955,11 @@ function AnswerCard({
           <span className="badge badge--muted">{data.denyCategory.replaceAll('_', ' ')}</span>
         )}
         {data?.cached && <span className="badge badge--muted">cached</span>}
+        {data && !data.denied && (data.distinctDomains ?? 0) > 0 && (
+          <span className="badge badge--muted">
+            {data.distinctDomains} independent site{data.distinctDomains === 1 ? '' : 's'}
+          </span>
+        )}
         {loading && <span className="search__updating" aria-hidden />}
         <span className="answer__spacer" />
         {data && !data.denied && (
@@ -1934,6 +1983,14 @@ function AnswerCard({
       {data && (
         <>
           <p className="answer__reason">{data.confidenceReason}</p>
+          {data.abstained && (
+            <p className="notice" role="status">
+              <strong>Insufficient evidence.</strong>{' '}
+              {data.missingParts && data.missingParts.length > 0
+                ? `This answer does not establish ${data.missingParts.join(', ')}.`
+                : 'Treat this as a partial answer — it is not backed by enough independent evidence.'}
+            </p>
+          )}
           {data.warnings.length > 0 && (
             <ul className="answer__gaps">
               {data.warnings.map((warning, i) => (

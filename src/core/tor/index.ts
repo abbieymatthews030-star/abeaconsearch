@@ -12,13 +12,13 @@ export {
   type TorFetchOptions,
   type TorFetchResult,
 } from './socks-fetch.js';
+export { getTorStatus, resetTorStatusCache } from './status.js';
+export type { TorAvailability, TorSearchStatus } from './status.js';
+import type { TorSearchStatus } from './status.js';
 
-export interface TorStatus {
+export interface TorStatus extends TorSearchStatus {
   enabled: boolean;
   socksUrl: string;
+  /** @deprecated alias of `searchable`, kept for older clients. */
   reachable: boolean;
-  isTor?: boolean;
-  exitIp?: string;
-  error?: string;
-  checkedAt: string;
 }

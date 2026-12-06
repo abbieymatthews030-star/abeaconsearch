@@ -20,7 +20,7 @@ import type { RuntimeSettingsStore } from '../core/runtime-settings.js';
 import type { PersistentEngine } from '../core/store.js';
 import {
   browseOnion,
-  probeTorSocks,
+  getTorStatus,
   searchTorNetwork,
   torHitsToDisplay,
   type TorStatus,
@@ -109,6 +109,7 @@ async function runTorQuery(
   q: string,
   limit: number,
   offset: number,
+  signal?: AbortSignal,
 ): Promise<UniversalQueryResponse> {
   const started = performance.now();
   const emptyLocal = {
@@ -149,55 +150,29 @@ async function runTorQuery(
     };
   }
 
-  const probe = await probeTorSocks(
-    ctx.config.tor.socksUrl,
-    Math.min(ctx.config.tor.timeoutMs, 12_000),
-  );
-  if (!probe.ok) {
-    return {
-      query: q.trim(),
-      intent: 'general',
-      outcome: 'partial',
-      synthesis: 'not_applicable',
-      local: emptyLocal,
-      results: [],
-      total: 0,
-      tookMs: Number((performance.now() - started).toFixed(1)),
-      attempted: ['Tor'],
-      queriesTried: [q.trim()].filter(Boolean),
-      diagnostics: [
-        {
-          id: 'tor',
-          label: 'Tor',
-          status: 'error',
-          detail: `Tor SOCKS unreachable at ${ctx.config.tor.socksUrl}: ${probe.error}`,
-          missingEnv: [],
-          resultCount: 0,
-        },
-      ],
-      actions: [],
-      kind: 'general',
-      primary: null,
-    };
-  }
-
+  // No pre-flight probe: it doubles latency and can itself burn the whole
+  // deadline. The search below has a hard total budget and always returns.
   const { hits, diagnostics } = await searchTorNetwork(q, {
     socksUrl: ctx.config.tor.socksUrl,
-    timeoutMs: ctx.config.tor.timeoutMs,
+    timeoutMs: ctx.config.tor.searchTimeoutMs,
+    signal,
     limit: Math.min(Math.max(limit + offset, limit), 40),
   });
   const display = torHitsToDisplay(hits, q);
   const page = display.slice(offset, offset + limit);
+  const ahmiaHits = hits.filter((hit) => hit.provider === 'Ahmia').length;
   const detailParts = [
-    `${hits.length} onion result${hits.length === 1 ? '' : 's'}`,
+    `${hits.length} onion result${hits.length === 1 ? '' : 's'} (${ahmiaHits} from Ahmia index)`,
     diagnostics.ahmia ? `Ahmia: ${diagnostics.ahmia}` : 'Ahmia ok',
     `directory ${diagnostics.directory}`,
   ];
+  const partial = Boolean(diagnostics.ahmia) && page.length > 0;
+  const failed = Boolean(diagnostics.ahmia) && page.length === 0;
 
   return {
     query: q.trim(),
     intent: 'general',
-    outcome: page.length > 0 ? 'results' : 'empty',
+    outcome: failed ? 'error' : partial ? 'partial' : page.length > 0 ? 'results' : 'empty',
     synthesis: 'not_applicable',
     local: emptyLocal,
     results: page,
@@ -209,7 +184,7 @@ async function runTorQuery(
       {
         id: 'tor',
         label: 'Tor',
-        status: diagnostics.ahmia && hits.length === 0 ? 'error' : 'ok',
+        status: failed ? 'error' : partial ? 'partial' : 'ok',
         detail: detailParts.join(' · '),
         missingEnv: [],
         resultCount: hits.length,
@@ -375,7 +350,16 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
     app.get('/query', async (request): Promise<UniversalQueryResponse> => {
       const query = universalQuerySchema.parse(request.query);
       if (query.tor) {
-        return runTorQuery(ctx, query.q, query.limit, query.offset);
+        // Tie the upstream Tor work to the client connection: if the browser
+        // navigates away, stop spending time on fetches nobody will read.
+        const controller = new AbortController();
+        const onClose = () => controller.abort();
+        request.raw.on('close', onClose);
+        try {
+          return await runTorQuery(ctx, query.q, query.limit, query.offset, controller.signal);
+        } finally {
+          request.raw.off('close', onClose);
+        }
       }
       const classified = classifyQuery(query.q);
       const investigation = {
@@ -396,17 +380,20 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         web: query.web,
         investigation: hasInvestigationOption ? investigation : undefined,
       });
+      const note = classified.ambiguous
+        ? { ambiguous: true, ...(classified.note ? { queryNote: classified.note } : {}) }
+        : {};
       if (classified.kind === 'plate') {
         const envelope = await searchPromise;
         const primary = await resolvePrimary(classified, config, plateChecker, engine);
-        return { ...envelope, kind: classified.kind, primary };
+        return { ...envelope, kind: classified.kind, primary, ...note };
       }
       const [envelope, primary] = await Promise.all([
         searchPromise,
         resolvePrimary(classified, config, plateChecker, engine),
       ]);
 
-      return { ...envelope, kind: classified.kind, primary };
+      return { ...envelope, kind: classified.kind, primary, ...note };
     });
 
     app.get('/tor/status', async (): Promise<TorStatus> => {
@@ -416,31 +403,16 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
           enabled: false,
           socksUrl: config.tor.socksUrl,
           reachable: false,
+          searchable: false,
+          status: 'unreachable',
           error: 'Tor is disabled (BEACON_TOR_ENABLED=false)',
           checkedAt,
         };
       }
-      const probe = await probeTorSocks(
-        config.tor.socksUrl,
-        Math.min(config.tor.timeoutMs, 15_000),
-      );
-      if (probe.ok) {
-        return {
-          enabled: true,
-          socksUrl: config.tor.socksUrl,
-          reachable: true,
-          isTor: true,
-          exitIp: probe.exitIp,
-          checkedAt,
-        };
-      }
-      return {
-        enabled: true,
-        socksUrl: config.tor.socksUrl,
-        reachable: false,
-        error: probe.error,
-        checkedAt,
-      };
+      const status = await getTorStatus(config.tor.socksUrl, {
+        timeoutMs: Math.min(config.tor.timeoutMs, 10_000),
+      });
+      return { enabled: true, socksUrl: config.tor.socksUrl, ...status };
     });
 
     app.get('/tor/browse', async (request, reply) => {

@@ -107,4 +107,10 @@ export interface AnswerResponse {
   denied?: boolean;
   /** Which deny-list category matched, when {@link denied} is true. */
   denyCategory?: DeniedCategory;
+  /** True when the answer explicitly lacks enough evidence (including missing parts of the question). */
+  abstained?: boolean;
+  /** Number of distinct registrable domains among the cited sources. */
+  distinctDomains?: number;
+  /** Checkable parts of the question the answer does not address. */
+  missingParts?: string[];
 }

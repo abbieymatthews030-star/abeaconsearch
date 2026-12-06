@@ -43,6 +43,8 @@ export interface TorConfig {
   socksUrl: string;
   /** Per-request timeout for Tor SOCKS fetches (ms). */
   timeoutMs: number;
+  /** Hard wall-clock budget for a whole Tor search, including retries/fallbacks (ms). */
+  searchTimeoutMs: number;
 }
 
 export interface RateLimitConfig {
@@ -281,6 +283,9 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
         return raw.replace(/^socks5:\/\//i, 'socks5h://');
       })(),
       timeoutMs: readInt('BEACON_TOR_TIMEOUT_MS', 45_000),
+      // A search must always resolve (results, partial, or an error) well
+      // inside the client's request deadline — never stack several 45s fetches.
+      searchTimeoutMs: readInt('BEACON_TOR_SEARCH_TIMEOUT_MS', 18_000),
     },
   };
 

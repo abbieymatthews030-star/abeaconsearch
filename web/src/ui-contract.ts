@@ -31,7 +31,7 @@ export const ENVELOPE_FIELDS = [
   'actions',
 ] as const;
 
-export const QUERY_FIELDS = [...ENVELOPE_FIELDS, 'kind', 'primary'] as const;
+export const QUERY_FIELDS = [...ENVELOPE_FIELDS, 'kind', 'primary', 'ambiguous', 'queryNote'] as const;
 
 export const DISPLAY_HIT_FIELDS = [
   'id',
@@ -65,6 +65,9 @@ export const ANSWER_FIELDS = [
   'cached',
   'denied',
   'denyCategory',
+  'abstained',
+  'distinctDomains',
+  'missingParts',
 ] as const;
 
 type _Envelope = Expect<SameKeys<(typeof ENVELOPE_FIELDS)[number], keyof SearchEnvelope>>;

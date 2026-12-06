@@ -13,7 +13,10 @@ export interface TorSearchHit {
 
 export interface TorSearchOptions {
   socksUrl: string;
+  /** Total wall-clock budget for the whole search, including fallbacks (ms). */
   timeoutMs?: number;
+  /** Cap for any single Tor fetch inside the search (ms). */
+  perRequestTimeoutMs?: number;
   limit?: number;
   signal?: AbortSignal;
 }
@@ -200,6 +203,13 @@ function extractAhmiaFormToken(html: string): { name: string; value: string } | 
   return { name: match[1], value: match[2] ?? '' };
 }
 
+const DEFAULT_PER_REQUEST_MS = 8_000;
+
+/** Per-fetch cap, so one stalled request cannot consume the whole search budget. */
+function requestTimeout(options: TorSearchOptions): number {
+  return options.perRequestTimeoutMs ?? DEFAULT_PER_REQUEST_MS;
+}
+
 async function searchAhmiaOverTor(
   query: string,
   options: TorSearchOptions,
@@ -208,7 +218,7 @@ async function searchAhmiaOverTor(
   try {
     const home = await torFetch(`${AHMIA_ONION_ORIGIN}/`, {
       socksUrl: options.socksUrl,
-      timeoutMs: options.timeoutMs ?? 45_000,
+      timeoutMs: requestTimeout(options),
       signal: options.signal,
       maxBytes: 500_000,
     });
@@ -217,7 +227,7 @@ async function searchAhmiaOverTor(
     if (token) qs.set(token.name, token.value);
     const result = await torFetch(`${AHMIA_ONION_ORIGIN}/search/?${qs.toString()}`, {
       socksUrl: options.socksUrl,
-      timeoutMs: options.timeoutMs ?? 45_000,
+      timeoutMs: requestTimeout(options),
       signal: options.signal,
       maxBytes: 1_500_000,
     });
@@ -242,7 +252,7 @@ async function searchAhmiaClearnet(
   try {
     const home = await torFetch(`${AHMIA_CLEARNET_ORIGIN}/`, {
       socksUrl: options.socksUrl,
-      timeoutMs: options.timeoutMs ?? 45_000,
+      timeoutMs: requestTimeout(options),
       signal: options.signal,
       maxBytes: 500_000,
       headers: {
@@ -259,7 +269,7 @@ async function searchAhmiaClearnet(
     if (token) qs.set(token.name, token.value);
     const response = await torFetch(`${AHMIA_CLEARNET_ORIGIN}/search/?${qs.toString()}`, {
       socksUrl: options.socksUrl,
-      timeoutMs: options.timeoutMs ?? 45_000,
+      timeoutMs: requestTimeout(options),
       signal: options.signal,
       maxBytes: 1_500_000,
       headers: {
@@ -289,6 +299,9 @@ async function searchAhmia(
   const limit = options.limit ?? 20;
   const overTor = await searchAhmiaOverTor(query, options, limit);
   if (overTor.hits.length > 0) return overTor;
+  // Once the caller's deadline has passed there is no point starting another
+  // pair of fetches — report what we have instead of stacking timeouts.
+  if (options.signal?.aborted) return overTor;
   const clearnet = await searchAhmiaClearnet(query, options, limit);
   if (clearnet.hits.length > 0) {
     return {
@@ -304,9 +317,9 @@ async function searchAhmia(
   };
 }
 
-function directoryHits(query: string, limit: number): TorSearchHit[] {
+function directoryHits(query: string, limit: number, includeUnscored = false): TorSearchHit[] {
   const ranked = DIRECTORY.map((entry) => ({ entry, score: scoreDirectory(query, entry) }))
-    .filter((row) => row.score > 0 || !query.trim())
+    .filter((row) => includeUnscored || row.score > 0 || !query.trim())
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
   return ranked.map(({ entry }) => ({
@@ -327,26 +340,65 @@ export async function searchTorNetwork(
 ): Promise<{ hits: TorSearchHit[]; diagnostics: { ahmia?: string; directory: number } }> {
   const limit = options.limit ?? 20;
   const q = query.trim();
-  const ahmia = q ? await searchAhmia(q, { ...options, limit }) : { hits: [] as TorSearchHit[] };
-  const directory = directoryHits(q || 'tor', Math.max(4, Math.min(10, limit)));
-
-  const seen = new Set<string>();
-  const merged: TorSearchHit[] = [];
-  for (const hit of [...ahmia.hits, ...directory]) {
-    const key = hit.url.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push(hit);
-    if (merged.length >= limit) break;
+  const budget = Math.max(1_000, options.timeoutMs ?? 15_000);
+  const perRequest = Math.min(requestTimeout(options), budget);
+  const controller = new AbortController();
+  const external = options.signal;
+  const forwardAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', forwardAbort, { once: true });
   }
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, budget);
 
-  return {
-    hits: merged,
-    diagnostics: {
-      ahmia: ahmia.error,
-      directory: directory.length,
-    },
-  };
+  try {
+    const scoped: TorSearchOptions = {
+      ...options,
+      timeoutMs: budget,
+      perRequestTimeoutMs: perRequest,
+      signal: controller.signal,
+    };
+    const ahmia = q
+      ? await searchAhmia(q, { ...scoped, limit })
+      : { hits: [] as TorSearchHit[] };
+    // If Ahmia produced nothing, a few known-good directory entries still let
+    // the page resolve with labelled fallback results instead of an empty error.
+    const directory = directoryHits(
+      q || 'tor',
+      Math.max(4, Math.min(10, limit)),
+      ahmia.hits.length === 0,
+    );
+
+    const seen = new Set<string>();
+    const merged: TorSearchHit[] = [];
+    for (const hit of [...ahmia.hits, ...directory]) {
+      const key = hit.url.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(hit);
+      if (merged.length >= limit) break;
+    }
+
+    let ahmiaError = ahmia.error;
+    if (!ahmiaError && timedOut && ahmia.hits.length === 0) {
+      ahmiaError = `Tor search exceeded its ${Math.round(budget / 1000)}s budget`;
+    }
+
+    return {
+      hits: merged,
+      diagnostics: {
+        ahmia: ahmiaError,
+        directory: directory.length,
+      },
+    };
+  } finally {
+    clearTimeout(timer);
+    external?.removeEventListener('abort', forwardAbort);
+  }
 }
 
 /** Convert Tor hits into the same DisplayHit shape the search UI already renders. */

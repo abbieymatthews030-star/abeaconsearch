@@ -145,11 +145,13 @@ describe('HTTP API', () => {
       expect(res.statusCode).toBe(200);
       const body = res.json();
       expect(body.kind).toBe('general');
-      expect(body.results).toEqual([]);
+      // Static directory entries still resolve the page; Ahmia failure is
+      // reported honestly as a partial result rather than an empty success.
+      expect(body.results.length).toBeGreaterThan(0);
       expect(body.outcome).toBe('partial');
       expect(
         body.diagnostics.some(
-          (d: { id: string; status: string }) => d.id === 'tor' && d.status === 'error',
+          (d: { id: string; status: string }) => d.id === 'tor' && d.status === 'partial',
         ),
       ).toBe(true);
     } finally {
