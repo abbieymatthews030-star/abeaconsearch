@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
   apiUrl,
+  getAdminToken,
+  setAdminToken,
   type AnswerConfidence,
   type AnswerResponse,
   type AnswerSource,
@@ -673,9 +675,16 @@ export function App(): JSX.Element {
           <a href={SITE_REPO} target="_blank" rel="noreferrer">
             Source
           </a>
-          <a href="/api/health" target="_blank" rel="noreferrer">
+          <button
+            type="button"
+            className="linkish"
+            onClick={() => {
+              selectTab('about');
+              setTimeout(() => document.getElementById('api')?.scrollIntoView(), 0);
+            }}
+          >
             API
-          </a>
+          </button>
         </nav>
       </footer>
     </div>
@@ -925,7 +934,9 @@ function SearchView({
 
   useEffect(() => {
     const q = suggestQuery.trim();
-    if (!showSuggestions || q.length < 2) {
+    // An empty local index can only return empty suggestions, so skip the call;
+    // recent queries and query-shape hints are computed client-side.
+    if (!showSuggestions || q.length < 2 || health?.documents === 0) {
       setSuggestionResult({ query: q, values: [] });
       return;
     }
@@ -942,7 +953,7 @@ function SearchView({
         /* suggestions are a convenience; ignore failures */
       });
     return () => controller.abort();
-  }, [suggestQuery, showSuggestions]);
+  }, [suggestQuery, showSuggestions, health?.documents]);
 
   useEffect(() => {
     setActiveSuggestion(-1);
@@ -1395,8 +1406,8 @@ function DomainCard({ primary }: { primary: DomainPrimary }): JSX.Element {
       </div>
       {!primary.enabled && (
         <p className="notice">
-          Domain lookups are disabled. Enable them in Settings → Domain / IP lookups (the{' '}
-          <code>BEACON_LOOKUPS_ENABLED</code> env var only sets the boot default).
+          Domain lookups are off on this instance. Turn them on in Settings → Domain / IP
+          lookups to resolve the registration behind this domain.
         </p>
       )}
       {primary.enabled && !data && (
@@ -1472,8 +1483,8 @@ function IpCard({ primary }: { primary: IpPrimary }): JSX.Element {
       </div>
       {!primary.enabled && (
         <p className="notice">
-          IP lookups are disabled. Enable them in Settings → Domain / IP lookups (the{' '}
-          <code>BEACON_LOOKUPS_ENABLED</code> env var only sets the boot default).
+          IP lookups are off on this instance. Turn them on in Settings → Domain / IP lookups to
+          resolve the network behind this address.
         </p>
       )}
       {primary.enabled && !data && (
@@ -2565,10 +2576,12 @@ function PlateOptions({
         <input type="checkbox" checked={mot} onChange={(e) => onMot(e.target.checked)} /> MOT
         history
       </label>
-      <label>
-        <input type="checkbox" checked={index} onChange={(e) => onIndex(e.target.checked)} /> Save
-        to index
-      </label>
+      {getAdminToken() && (
+        <label>
+          <input type="checkbox" checked={index} onChange={(e) => onIndex(e.target.checked)} /> Save
+          to index
+        </label>
+      )}
       <label>
         Reference date
         <input
@@ -2620,7 +2633,7 @@ function PlateSearchCard({ initial }: { initial: PlateCheck }): JSX.Element {
         plate: initial.input,
         vehicle,
         mot,
-        index,
+        index: index && Boolean(getAdminToken()),
         referenceDate: referenceIso(referenceDate),
       })
       .then(setReport)
@@ -2680,7 +2693,7 @@ function PlateView({
         plate: input.trim(),
         vehicle,
         mot,
-        index,
+        index: index && Boolean(getAdminToken()),
         referenceDate: referenceIso(referenceDate),
       })
       .then((res) => {
@@ -2759,7 +2772,11 @@ function AboutView({
         openly while blocking admin write routes. See <code>docs/website.md</code> in the
         repository.
       </p>
-      <h3>API</h3>
+      <h3 id="api">API</h3>
+      <p>
+        Read-only endpoints are public; responses are JSON. Write routes require this instance&apos;s
+        admin token and may be disabled on public deployments.
+      </p>
       <ul>
         <li>
           <code>GET /api/search?q=…</code> · <code>GET /api/query?q=…</code>
@@ -3043,6 +3060,7 @@ function SourcesSection({
   onReset?: () => void;
 }): JSX.Element {
   const [testing, setTesting] = useState<string | null>(null);
+  const canAdmin = Boolean(getAdminToken());
 
   const runTest = (id: string) => {
     setTesting(id);
@@ -3071,6 +3089,12 @@ function SourcesSection({
         Every source Beacon can actually use right now, derived live from its configuration —
         nothing here is hard-coded.
       </p>
+      {!canAdmin && providers?.some((p) => p.testable) && (
+        <p className="notice">
+          Connection tests are locked on this instance. Add the admin token under Settings → General
+          to test a source.
+        </p>
+      )}
       <div className="settings__fields">
         {serverDefsFor('sources', serverSettings, llmNames).map((def) => {
           const entry = serverSettings.find((e) => e.id === def.id);
@@ -3113,7 +3137,7 @@ function SourcesSection({
                         {relativeTime(p.lastCheckedAt, region)}
                       </span>
                     )}
-                    {p.testable && (
+                    {p.testable && canAdmin && (
                       <button
                         type="button"
                         className="btn btn--sm"
@@ -3264,6 +3288,7 @@ function AdvancedSection({
   onDocumentsChanged,
   pageSize,
   region,
+  adminUnlocked,
 }: {
   serverSettings: SettingsEntry[];
   llmNames: readonly string[];
@@ -3275,6 +3300,7 @@ function AdvancedSection({
   onDocumentsChanged: () => void;
   pageSize: number;
   region: unknown;
+  adminUnlocked: boolean;
 }): JSX.Element {
   const defs = serverSettings.map((entry) => serverEntryToDefinition(entry, llmNames));
   const byIds = (ids: string[]) =>
@@ -3346,7 +3372,14 @@ function AdvancedSection({
       <details className="settings__group">
         <summary>Local index</summary>
         <div className="settings__fields">{byIds(LOCAL_INDEX_IDS).map(field)}</div>
-        <LibraryView onDone={onDocumentsChanged} pageSize={pageSize} region={region} />
+        {adminUnlocked ? (
+          <LibraryView onDone={onDocumentsChanged} pageSize={pageSize} region={region} />
+        ) : (
+          <p className="notice">
+            Document administration is locked on this instance. Add the admin token under Settings
+            → General to add, crawl, edit or remove indexed documents.
+          </p>
+        )}
         <h3 className="settings__subhead">Number plate checker (advanced)</h3>
         <PlateView
           onDone={onDocumentsChanged}
@@ -3572,6 +3605,61 @@ function HealthPanel({
   );
 }
 
+function AdminAccessPanel({ onChanged }: { onChanged: () => void }): JSX.Element {
+  const [token, setToken] = useState(getAdminToken());
+  const [saved, setSaved] = useState(false);
+  const apply = () => {
+    const next = token.trim();
+    setAdminToken(next);
+    setToken(next);
+    setSaved(true);
+    onChanged();
+  };
+  const forget = () => {
+    setAdminToken('');
+    setToken('');
+    setSaved(false);
+    onChanged();
+  };
+  return (
+    <details className="settings__group" open={!getAdminToken()}>
+      <summary>Instance administration</summary>
+      <p className="notice">
+        Server-side settings, indexing and crawling are protected on public deployments. Paste this
+        instance&apos;s admin token to edit them. It is kept in this browser tab only.
+      </p>
+      <div className="settings__token">
+        <label>
+          <span>Admin token</span>
+          <input
+            type="password"
+            value={token}
+            autoComplete="off"
+            placeholder="Token from BEACON_ADMIN_TOKEN"
+            onChange={(event) => {
+              setToken(event.target.value);
+              setSaved(false);
+            }}
+          />
+        </label>
+        <button type="button" className="btn btn--active" onClick={apply} disabled={!token.trim()}>
+          Use token
+        </button>
+        {getAdminToken() && (
+          <button type="button" className="btn" onClick={forget}>
+            Forget
+          </button>
+        )}
+      </div>
+      {saved && (
+        <p className="notice notice--ok" role="status">
+          Admin token saved for this tab.
+        </p>
+      )}
+    </details>
+  );
+}
+
 function SettingsView({
   health,
   onSettingsChanged,
@@ -3595,6 +3683,7 @@ function SettingsView({
   const [settingsQuery, setSettingsQuery] = useState('');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [adminUnlocked, setAdminUnlocked] = useState(() => Boolean(getAdminToken()));
 
   const refreshSettings = useCallback(() => {
     api
@@ -3628,6 +3717,14 @@ function SettingsView({
   };
 
   const handleServerChange = (def: SettingDefinition, raw: unknown) => {
+    if (!getAdminToken()) {
+      setServerErrors((prev) => ({
+        ...prev,
+        [def.id]:
+          'Server settings are read-only until this instance’s admin token is added under General.',
+      }));
+      return;
+    }
     setServerErrors((prev) => {
       if (!(def.id in prev)) return prev;
       const next = { ...prev };
@@ -3656,6 +3753,10 @@ function SettingsView({
   };
 
   const saveChanges = () => {
+    if (!getAdminToken()) {
+      setSaveError('Add this instance’s admin token under General before saving server settings.');
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     const patch: Record<string, boolean | number | string> = {};
@@ -3702,7 +3803,12 @@ function SettingsView({
     const clientIds = defs.filter((d) => d.scope === 'client').map((d) => d.id);
     const serverIds = defs.filter((d) => d.scope === 'server').map((d) => d.id);
     if (clientIds.length > 0) clientSettings.resetIds(clientIds);
-    if (serverIds.length > 0) {
+    if (serverIds.length > 0 && !getAdminToken()) {
+      setResetError(
+        'Add this instance’s admin token under General before restoring server defaults.',
+      );
+    }
+    if (serverIds.length > 0 && getAdminToken()) {
       api
         .resetSettings(serverIds)
         .then((res) => {
@@ -3791,6 +3897,19 @@ function SettingsView({
                 Appearance and display choices below are saved in this browser and keep applying
                 until you change them or restore defaults.
               </p>
+              <AdminAccessPanel
+                onChanged={() => {
+                  setAdminUnlocked(Boolean(getAdminToken()));
+                  refreshSettings();
+                  refreshAll();
+                }}
+              />
+              {!adminUnlocked && (
+                <p className="notice">
+                  Server-side settings are read-only on this visit. Add the admin token above to
+                  change indexing, crawling, providers or timeouts.
+                </p>
+              )}
               <SettingsSection
                 title="General"
                 section="general"
@@ -3868,6 +3987,7 @@ function SettingsView({
               onDocumentsChanged={refreshAll}
               pageSize={pageSize}
               region={region}
+              adminUnlocked={adminUnlocked}
             />
           )}
         </div>

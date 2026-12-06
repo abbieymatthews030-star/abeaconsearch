@@ -137,6 +137,25 @@ export interface DocumentsResponse {
 }
 
 const BASE = import.meta.env.VITE_API_BASE ?? '';
+const ADMIN_TOKEN_KEY = 'beacon:admin-token';
+
+/** Admin token for this tab only; server writes are refused without it. */
+export function getAdminToken(): string {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminToken(token: string): void {
+  try {
+    if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
+    else sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch {
+    /* storage can be blocked; writes will simply stay unauthorized */
+  }
+}
 
 export function apiUrl(path: string): string {
   if (/^https?:\/\//i.test(path) || !path.startsWith('/')) return path;
@@ -198,10 +217,19 @@ async function request<T>(
       : undefined;
   let response: Response;
   try {
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      ...(init?.headers as Record<string, string> | undefined),
+    };
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const adminToken = getAdminToken();
+    if (adminToken && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      headers.authorization = headers.authorization ?? `Bearer ${adminToken}`;
+    }
     response = await fetch(`${BASE}${path}`, {
       ...init,
       signal: controller.signal,
-      headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+      headers,
     });
   } catch (error) {
     if (timedOut) {
