@@ -99,7 +99,9 @@ index is ephemeral under `/tmp`, exactly like the Vercel container deployment.
 Cloudflare Containers require the Workers Paid plan ($5/month). Deploys run
 from GitHub Actions (`.github/workflows/deploy-cloudflare.yml`) using the
 `CLOUDFLARE_API_TOKEN` repository secret; every push to `main` builds the
-container image and runs `npx wrangler deploy`. To use Workers Builds instead:
+container image and runs `npx wrangler deploy`. When app code changes, bump
+`CONTAINER_REVISION` in `cf/worker.js` too: the Durable Object only replaces an
+already-running container when that value changes. To use Workers Builds instead:
 
 1. Push this repository to GitHub.
 2. In the Cloudflare dashboard, open **Workers & Pages → abeaconsearch →

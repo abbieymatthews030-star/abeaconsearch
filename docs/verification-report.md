@@ -40,12 +40,25 @@ Manual/local smoke checks on the built server:
 - `Server-Timing: query;dur=…` present on `/api/query`; diagnostics expose
   rolling p50/p95/max.
 
-Live site (`https://abeaconsearch.com`) was only read with `curl`:
+Live site (`https://abeaconsearch.com`) was deployed from `main` and verified
+with read-only `curl` requests only (no admin/write calls):
 
-- No admin/write endpoints were called against the live deployment.
-- The current live HTML still references Google Fonts and lacks the new SPA
-  routes; that is expected until this branch is deployed. No Cloudflare
-  Insights/GTM beacon was found in the served HTML.
+- `/` sends CSP (`script-src 'self'`), HSTS, `nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy` and `Permissions-Policy`; the HTML references no Google
+  Fonts (count 0).
+- `/about` serves rendered shell HTML with its own `<title>`,
+  `robots=index,follow` and canonical; `/search` is `noindex,follow` with
+  canonical `/`; `/docs` 301s to `/about`.
+- `/not-a-page` with `Accept: text/html` returns a themed HTML 404;
+  `/api/not-a-page` returns JSON. `/www` 308s to the apex. `robots.txt` and
+  `sitemap.xml` are served.
+- `Origin: https://evil.example` receives no `Access-Control-Allow-Origin`.
+- `/api/diagnostics` returns 401 without the admin token; `/api/health` and
+  `/api/search` stay public and 200.
+- The container image is tied to `CONTAINER_REVISION` in `cf/worker.js`; a
+  deploy that changes the app must bump it, otherwise the Durable Object keeps
+  the previous running container (this happened with the first deploy on
+  2026-12-06 and was fixed by the revision bump in `c8f722d`).
 
 ## Deferred / limitations
 

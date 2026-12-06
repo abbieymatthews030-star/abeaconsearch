@@ -42,6 +42,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Container restarts on deploy:** `cf/worker.js` now bumps
+  `CONTAINER_REVISION` with app releases so the Durable Object replaces an
+  already-running container from the new image instead of serving the previous
+  build after a successful deploy.
 - **Real deep links and SEO:** `/about`, `/privacy`, `/history`, `/settings` and
   `/search` now render the app shell with page-specific titles, descriptions,
   robots and canonical URLs (plus a `/docs` → `/about` redirect). Client
