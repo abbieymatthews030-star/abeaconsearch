@@ -126,6 +126,17 @@ const KIND_LABEL: Record<string, string> = {
   general: 'search',
 };
 
+const SOURCE_STATUS_LABEL: Record<string, string> = {
+  ok: 'answered',
+  partial: 'partial',
+  rate_limited: 'rate-limited',
+  failed: 'failed',
+  error: 'failed',
+  disabled: 'cooling down',
+  skipped: 'skipped',
+  not_configured: 'off',
+};
+
 /** ASCII-style radial dot burst — the "beacon". Pure SVG, inherits color. */
 function Beacon({ size = 200 }: { size?: number }): JSX.Element {
   const c = size / 2;
@@ -1195,6 +1206,18 @@ function SearchView({
             {currentResult.queriesTried.length > 0 && (
               <p>Queries tried: {currentResult.queriesTried.join(' · ')}</p>
             )}
+            <div className="source-status" aria-label="Source status">
+              {currentResult.diagnostics.map((item) => (
+                <span
+                  key={item.id}
+                  className={`source-status__chip source-status__chip--${item.status}`}
+                  title={item.detail}
+                >
+                  {item.label}
+                  <em>{SOURCE_STATUS_LABEL[item.status] ?? item.status}</em>
+                </span>
+              ))}
+            </div>
             <ul>
               {currentResult.diagnostics.map((item) => (
                 <li key={item.id}>

@@ -174,7 +174,7 @@ describe('runUniversalSearch', () => {
     });
 
     expect(result.results.map((hit) => hit.url)).toEqual(['https://example.com/abbiey']);
-    expect(result.diagnostics.some((item) => item.id === 'brave' && item.status === 'error')).toBe(
+    expect(result.diagnostics.some((item) => item.id === 'brave' && item.status === 'failed')).toBe(
       true,
     );
     expect(result.outcome).toBe('partial');

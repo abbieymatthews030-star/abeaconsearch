@@ -1,5 +1,6 @@
 import { DEFAULT_USER_AGENT } from '../../config.js';
 import { fetchWithTimeout } from '../../http.js';
+import { providerError } from '../../search/provider-runtime.js';
 import type { WebResult, WebSearchProvider } from './web-search.js';
 
 interface ProviderConfig {
@@ -79,7 +80,21 @@ async function getJson<T>(
     fetchImpl: config.fetchImpl ?? fetch,
     parentSignal: signal,
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+  if (!response.ok) {
+    const retryAfter = response.headers.get('retry-after');
+    let retryAfterMs: number | undefined;
+    if (retryAfter) {
+      const seconds = Number(retryAfter);
+      retryAfterMs = Number.isFinite(seconds)
+        ? seconds * 1000
+        : Date.parse(retryAfter) - Date.now();
+    }
+    throw providerError(
+      `HTTP ${response.status} for ${url}`,
+      response.status,
+      retryAfterMs && retryAfterMs > 0 ? retryAfterMs : undefined,
+    );
+  }
   return (await response.json()) as T;
 }
 

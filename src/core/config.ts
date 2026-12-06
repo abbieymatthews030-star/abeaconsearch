@@ -129,7 +129,10 @@ export const DEFAULT_LOOKUP_TIMEOUT_MS = 8_000;
 export const DEFAULT_HTTP_TIMEOUT_MS = 15_000;
 export const DEFAULT_PLATE_TIMEOUT_MS = 12_000;
 /** Default overall wait for live web search across all providers. */
-export const DEFAULT_SEARCH_BUDGET_MS = 2_500;
+// 2.5s was shorter than one provider's timeout + retry, so most live searches
+// ended "partial" by construction. This budget still caps the fan-out while
+// giving the paced, retried keyless sources a realistic chance to answer.
+export const DEFAULT_SEARCH_BUDGET_MS = 6_000;
 
 function readInt(name: string, fallback: number): number {
   const raw = process.env[name];

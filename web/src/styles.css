@@ -1164,6 +1164,40 @@ button {
   content: 'ok ';
 }
 
+.source-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.6rem 0 0;
+}
+
+.source-status__chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  border: 1px solid var(--hair);
+  padding: 0.12rem 0.45rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.source-status__chip em {
+  font-style: normal;
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+
+.source-status__chip--ok em { color: var(--ok); }
+.source-status__chip--partial em { color: var(--warn, #b58900); }
+.source-status__chip--rate_limited em,
+.source-status__chip--failed em,
+.source-status__chip--error em { color: var(--fail); }
+.source-status__chip--disabled em,
+.source-status__chip--skipped em,
+.source-status__chip--not_configured em { color: var(--faint); }
+
 /* ============================================================
    Forms
    ============================================================ */

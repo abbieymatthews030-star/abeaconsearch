@@ -284,7 +284,14 @@ export async function gatherSources(query: string, deps: GatherDeps): Promise<Ga
         budgetMs: config.searchBudgetMs,
       });
       for (const attempt of fan.attempts) {
-        if (attempt.status === 'error') warnings.push(`${attempt.label} failed: ${attempt.detail}`);
+        if (
+          attempt.status === 'error' ||
+          attempt.status === 'failed' ||
+          attempt.status === 'rate_limited' ||
+          attempt.status === 'disabled'
+        ) {
+          warnings.push(`${attempt.label} failed: ${attempt.detail}`);
+        }
       }
       const results = fan.results;
       const robotsCache = new Map<string, RobotsRules>();

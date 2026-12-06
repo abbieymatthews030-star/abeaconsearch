@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { WebSearchProvider } from '../answer/providers/web-search.js';
 import { fanOutWebSearch, type WebBackend } from './fanout.js';
+import { providerError, resetProviderRuntime, runResilient } from './provider-runtime.js';
 
 function backend(
   id: string,
@@ -17,6 +18,8 @@ function backend(
 }
 
 describe('fanOutWebSearch', () => {
+  beforeEach(() => resetProviderRuntime());
+
   it('returns fast hits without waiting for a slow backend once the budget expires', async () => {
     const started = performance.now();
     const result = await fanOutWebSearch({
@@ -134,5 +137,55 @@ describe('fanOutWebSearch', () => {
     expect(result.results).toEqual([]);
     expect(result.attempts.find((item) => item.id === 'empty')?.status).toBe('ok');
     expect(result.attempts.find((item) => item.id === 'slow')?.status).toBe('skipped');
+  });
+
+  it('reports a persistently rate-limited source without failing the query', async () => {
+    const result = await fanOutWebSearch({
+      backends: [
+        backend('throttled', async () => {
+          throw providerError('HTTP 429 for /search', 429, 1);
+        }),
+        backend('healthy', async () => [
+          { title: 'Result', url: 'https://example.com/r', snippet: 'result page' },
+        ]),
+      ],
+      query: 'result',
+      intent: 'general',
+      limit: 5,
+      filter: 'strict',
+      budgetMs: 2_000,
+    });
+
+    expect(result.results.map((hit) => hit.url)).toEqual(['https://example.com/r']);
+    const throttled = result.attempts.find((item) => item.id === 'throttled');
+    expect(throttled?.status).toBe('rate_limited');
+    expect(throttled?.detail).toMatch(/rate limited/i);
+    expect(result.attempts.find((item) => item.id === 'healthy')?.status).toBe('ok');
+  });
+
+  it('skips a source whose circuit is already open', async () => {
+    const fail = () =>
+      runResilient(
+        'open-circuit',
+        async () => {
+          throw providerError('HTTP 403', 403);
+        },
+        { key: 'warm up' },
+      );
+    await expect(fail()).rejects.toMatchObject({ kind: 'forbidden' });
+    await expect(fail()).rejects.toMatchObject({ kind: 'forbidden' });
+    await expect(fail()).rejects.toMatchObject({ kind: 'forbidden' });
+
+    const result = await fanOutWebSearch({
+      backends: [backend('open-circuit', async () => [])],
+      query: 'anything',
+      intent: 'general',
+      limit: 5,
+      filter: 'strict',
+      budgetMs: 2_000,
+    });
+    const diagnostic = result.attempts.find((item) => item.id === 'open-circuit');
+    expect(diagnostic?.status).toBe('disabled');
+    expect(diagnostic?.detail).toMatch(/disabled/i);
   });
 });
