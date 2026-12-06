@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
   apiUrl,
+  getAdminToken,
+  setAdminToken,
   type AnswerConfidence,
   type AnswerResponse,
   type AnswerSource,
@@ -124,6 +126,17 @@ const KIND_LABEL: Record<string, string> = {
   calculation: 'calculation',
   plate: 'plate check',
   general: 'search',
+};
+
+const SOURCE_STATUS_LABEL: Record<string, string> = {
+  ok: 'answered',
+  partial: 'partial',
+  rate_limited: 'rate-limited',
+  failed: 'failed',
+  error: 'failed',
+  disabled: 'cooling down',
+  skipped: 'skipped',
+  not_configured: 'off',
 };
 
 /** ASCII-style radial dot burst — the "beacon". Pure SVG, inherits color. */
@@ -334,11 +347,71 @@ function countConnectedSources(health: HealthResponse | null): number {
 
 const TAB_IDS: Tab[] = ['search', 'history', 'about', 'privacy', 'settings'];
 
+const TAB_PATHS: Record<Tab, string> = {
+  search: '/search',
+  history: '/history',
+  about: '/about',
+  privacy: '/privacy',
+  settings: '/settings',
+};
+
+const TAB_META: Record<Tab, { title: string; description: string; robots: string }> = {
+  search: {
+    title: 'Search · {site}',
+    description:
+      'Search the live web across 13 keyless sources at once and get cited answers. No account required.',
+    robots: 'noindex,follow',
+  },
+  history: {
+    title: 'Search history · {site}',
+    description: 'Your search history is stored only in this browser.',
+    robots: 'noindex,follow',
+  },
+  about: {
+    title: 'About {site}',
+    description:
+      '{site} is an open-source metasearch engine with real-time multi-source results, cited answers, and no ads or account.',
+    robots: 'index,follow',
+  },
+  privacy: {
+    title: 'Privacy · {site}',
+    description:
+      'What {site} stores, which third-party requests a query makes, and what Tor mode does and does not hide.',
+    robots: 'index,follow',
+  },
+  settings: {
+    title: 'Settings · {site}',
+    description: 'Appearance, search, source and privacy settings.',
+    robots: 'noindex,follow',
+  },
+};
+
 function tabFromHash(hash: string): Tab {
   const raw = hash.replace(/^#/, '');
   // `#docs` was the old About route — keep bookmarks working.
   const id = (raw === 'docs' ? 'about' : raw) as Tab;
   return TAB_IDS.includes(id) ? id : 'search';
+}
+
+function tabFromPath(pathname: string): Tab | null {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (normalized === '/docs') return 'about';
+  return TAB_IDS.find((id) => TAB_PATHS[id] === normalized) ?? null;
+}
+
+function tabFromLocation(): Tab {
+  if (typeof window === 'undefined') return 'search';
+  return tabFromPath(window.location.pathname) ?? tabFromHash(window.location.hash);
+}
+
+function setNamedMeta(name: string, content: string): void {
+  let tag = document.querySelector(`meta[name="${name}"]`);
+  if (!tag) {
+    tag = document.createElement('meta');
+    tag.setAttribute('name', name);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute('content', content);
 }
 
 function initialQueryFromUrl(): string {
@@ -383,9 +456,7 @@ function HeaderClock(): JSX.Element {
 }
 
 export function App(): JSX.Element {
-  const [tab, setTab] = useState<Tab>(() =>
-    typeof window !== 'undefined' ? tabFromHash(window.location.hash) : 'search',
-  );
+  const [tab, setTab] = useState<Tab>(() => tabFromLocation());
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [input, setInput] = useState(() => initialQueryFromUrl());
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
@@ -395,13 +466,22 @@ export function App(): JSX.Element {
 
   const selectTab = useCallback((id: Tab) => {
     setTab(id);
-    if (typeof window !== 'undefined') window.location.hash = id;
+    if (typeof window === 'undefined') return;
+    const nextPath = TAB_PATHS[id];
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({ tab: id }, '', nextPath);
+    }
+    window.requestAnimationFrame(() => document.getElementById('main-content')?.focus());
   }, []);
 
   useEffect(() => {
-    const onHash = () => setTab(tabFromHash(window.location.hash));
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    const onNavigate = () => setTab(tabFromLocation());
+    window.addEventListener('popstate', onNavigate);
+    window.addEventListener('hashchange', onNavigate);
+    return () => {
+      window.removeEventListener('popstate', onNavigate);
+      window.removeEventListener('hashchange', onNavigate);
+    };
   }, []);
 
   const refreshHealth = useCallback(() => {
@@ -460,8 +540,7 @@ export function App(): JSX.Element {
   const runFromHistory = (query: string) => {
     setInput(query);
     setPendingQuery(query);
-    setTab('search');
-    if (typeof window !== 'undefined') window.location.hash = 'search';
+    selectTab('search');
   };
 
   const connectedSources = countConnectedSources(health);
@@ -488,14 +567,15 @@ export function App(): JSX.Element {
       .catch(() =>
         setTorStatus({
           enabled: false,
-          socksUrl: '',
           reachable: false,
+          searchable: false,
+          status: 'unreachable',
           error: 'Could not reach Tor status endpoint',
           checkedAt: new Date().toISOString(),
         }),
       );
     return () => controller.abort();
-  }, [torMode, health?.tor?.socksUrl]);
+  }, [torMode, health?.tor?.enabled]);
 
   const siteName = health?.site?.name?.trim() || 'Beacon Search';
   const canonicalHost = siteHost(health?.site?.url);
@@ -508,10 +588,20 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    document.title = siteName;
-    const meta = document.querySelector('meta[name="application-name"]');
-    if (meta) meta.setAttribute('content', siteName);
-  }, [siteName]);
+    const meta = TAB_META[tab];
+    document.title = meta.title.replace('{site}', siteName);
+    setNamedMeta('description', meta.description.replace('{site}', siteName));
+    setNamedMeta('robots', meta.robots);
+    const canonical = document.querySelector('link[rel="canonical"]');
+    if (canonical) {
+      canonical.setAttribute(
+        'href',
+        `${window.location.origin}${tab === 'search' ? '/' : TAB_PATHS[tab]}`,
+      );
+    }
+    const app = document.querySelector('meta[name="application-name"]');
+    if (app) app.setAttribute('content', siteName);
+  }, [tab, siteName]);
 
   useEffect(() => {
     applyDocumentChrome(colorTheme, textSize);
@@ -533,6 +623,9 @@ export function App(): JSX.Element {
     >
       <div className="app__glow" aria-hidden />
       <div className="app__grid" aria-hidden />
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
       <header className="app__header">
         <HeaderClock />
         {!isHome && (
@@ -594,14 +687,19 @@ export function App(): JSX.Element {
           <p className="tor-status" role="status">
             {torStatus == null
               ? 'Checking Tor SOCKS…'
-              : torStatus.reachable
-                ? `Tor circuit ready${torStatus.exitIp ? ` · exit ${torStatus.exitIp}` : ''}`
-                : `Tor offline — ${torStatus.error ?? 'start the Tor sidecar or a local SOCKS proxy'}`}
+              : !torStatus.enabled
+                ? 'Tor is disabled on this instance.'
+                : !torStatus.reachable
+                  ? `Tor offline — ${torStatus.error ?? 'start the Tor sidecar or a local SOCKS proxy'}`
+                  : !torStatus.searchable
+                    ? (torStatus.error ??
+                      'Tor circuit is up, but onion search is unavailable. Results may be limited.')
+                    : `Tor circuit ready · onion search available${torStatus.exitIp ? ` · exit ${torStatus.exitIp}` : ''}`}
           </p>
         )}
       </header>
 
-      <main className="app__main">
+      <main className="app__main" id="main-content" tabIndex={-1}>
         {tab === 'search' && (
           <SearchView
             input={input}
@@ -655,9 +753,16 @@ export function App(): JSX.Element {
           <a href={SITE_REPO} target="_blank" rel="noreferrer">
             Source
           </a>
-          <a href="/api/health" target="_blank" rel="noreferrer">
+          <button
+            type="button"
+            className="linkish"
+            onClick={() => {
+              selectTab('about');
+              setTimeout(() => document.getElementById('api')?.scrollIntoView(), 0);
+            }}
+          >
             API
-          </a>
+          </button>
         </nav>
       </footer>
     </div>
@@ -718,6 +823,7 @@ function SearchView({
   const answerQuery = useDebounced(input.trim(), 900);
   const historyQuery = useDebounced(input.trim(), 1500);
   const abortRef = useRef<AbortController | null>(null);
+  const searchSeq = useRef(0);
   const lastRecordedRef = useRef<string | null>(null);
 
   const suggestQuery = useDebounced(input, 120);
@@ -817,6 +923,7 @@ function SearchView({
 
   useEffect(() => {
     abortRef.current?.abort();
+    const seq = ++searchSeq.current;
     if (!query.trim()) {
       setLoading(false);
       setResult(null);
@@ -825,6 +932,11 @@ function SearchView({
     }
     const controller = new AbortController();
     abortRef.current = controller;
+    // Drop any result from a different query immediately, so cards, counts
+    // and diagnostics can never mix two searches. A result for the same query
+    // (pagination, re-submit) stays visible while it refreshes.
+    setResult((prev) => (prev && prev.query === query.trim() ? prev : null));
+    setError(null);
     setLoading(true);
     const webParam: 'force' | 'off' | undefined = torMode
       ? 'off'
@@ -851,16 +963,18 @@ function SearchView({
         controller.signal,
       )
       .then((res) => {
+        if (seq !== searchSeq.current || controller.signal.aborted) return;
         setResult(res);
         setError(null);
       })
       .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
+        if (seq !== searchSeq.current || controller.signal.aborted) return;
         setResult(null);
         setError(err instanceof Error ? err.message : 'Search failed');
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (seq !== searchSeq.current || controller.signal.aborted) return;
+        setLoading(false);
       });
     return () => controller.abort();
   }, [
@@ -898,7 +1012,9 @@ function SearchView({
 
   useEffect(() => {
     const q = suggestQuery.trim();
-    if (!showSuggestions || q.length < 2) {
+    // An empty local index can only return empty suggestions, so skip the call;
+    // recent queries and query-shape hints are computed client-side.
+    if (!showSuggestions || q.length < 2 || health?.documents === 0) {
       setSuggestionResult({ query: q, values: [] });
       return;
     }
@@ -915,7 +1031,7 @@ function SearchView({
         /* suggestions are a convenience; ignore failures */
       });
     return () => controller.abort();
-  }, [suggestQuery, showSuggestions]);
+  }, [suggestQuery, showSuggestions, health?.documents]);
 
   useEffect(() => {
     setActiveSuggestion(-1);
@@ -928,28 +1044,34 @@ function SearchView({
     setActiveSuggestion(-1);
   };
 
-  const hits = result?.results ?? [];
-  const totalPages = result ? Math.max(1, Math.ceil(result.total / resultsPerPage)) : 1;
+  // Rendering is keyed to the query currently in flight — never to whatever
+  // response happened to arrive last.
+  const currentResult = result && result.query === query.trim() ? result : null;
+  const currentAnswer = answer && answer.query === query.trim() && currentResult ? answer : null;
+  const hits = currentResult?.results ?? [];
+  const totalPages = currentResult
+    ? Math.max(1, Math.ceil(currentResult.total / resultsPerPage))
+    : 1;
   // Always show the answer card when we have prose — including knowledge
   // fallbacks (confidence "none") and the narrow deny-list response.
   const answerHasProse = Boolean(
-    answer &&
-    (answer.denied ||
-      answer.answer.trim().length > 0 ||
-      (answer.candidates?.length ?? 0) > 0 ||
-      answer.claims.length > 0),
+    currentAnswer &&
+    (currentAnswer.denied ||
+      currentAnswer.answer.trim().length > 0 ||
+      (currentAnswer.candidates?.length ?? 0) > 0 ||
+      currentAnswer.claims.length > 0),
   );
   const showEmpty = Boolean(
-    result &&
+    currentResult &&
     query.trim() &&
     hits.length === 0 &&
     !loading &&
-    !result.primary &&
+    !currentResult.primary &&
     !answerLoading &&
     !answerHasProse,
   );
   const torIssue = torMode
-    ? result?.diagnostics.find((item) => item.id === 'tor' && item.status !== 'ok')?.detail
+    ? currentResult?.diagnostics.find((item) => item.id === 'tor' && item.status !== 'ok')?.detail
     : undefined;
   // Use live input (not debounced query) so home/hero exits as soon as the
   // shell leaves `data-stage="home"` — avoids duplicate brand chrome while typing.
@@ -1127,34 +1249,66 @@ function SearchView({
   return (
     <section
       className="search"
-      data-search-intent={result?.intent}
-      data-search-synthesis={result?.synthesis}
+      data-search-intent={currentResult?.intent}
+      data-search-synthesis={currentResult?.synthesis}
     >
       {searchForm}
       {investigationControls}
 
-      {error && <p className="notice notice--error">{error}</p>}
+      {error && (
+        <p className="notice notice--error">
+          {error}{' '}
+          <button type="button" className="btn" onClick={() => setRetryNonce((n) => n + 1)}>
+            Retry
+          </button>
+        </p>
+      )}
 
-      {result?.primary && <PrimaryCard primary={result.primary} />}
+      {torMode && torIssue && hits.length > 0 && (
+        <p className="notice" role="status">
+          Partial Tor results — {torIssue}
+        </p>
+      )}
 
-      {result && (
+      {currentResult?.ambiguous && currentResult.queryNote && (
+        <p className="notice" role="status">
+          {currentResult.queryNote}
+        </p>
+      )}
+
+      {currentResult?.primary && <PrimaryCard primary={currentResult.primary} />}
+
+      {currentResult && (
         <>
-          {(result.total > 0 || (!answerRequested && !answerLoading)) && (
-            <div className="search__meta">
-              <strong>{formatCount(result.total, region)}</strong> results · {result.tookMs} ms ·{' '}
-              {result.outcome}
+          {(currentResult.total > 0 || (!answerRequested && !answerLoading)) && (
+            <div className="search__meta" aria-live="polite">
+              <strong>{formatCount(currentResult.total, region)}</strong> results ·{' '}
+              {currentResult.tookMs} ms · {currentResult.outcome}
             </div>
           )}
           <details className="search__details">
             <summary>Search details</summary>
             <p>
-              Sources tried: {result.attempted.length > 0 ? result.attempted.join(', ') : 'none'}
+              Sources tried:{' '}
+              {currentResult.attempted.length > 0 ? currentResult.attempted.join(', ') : 'none'}
             </p>
-            {result.queriesTried.length > 0 && (
-              <p>Queries tried: {result.queriesTried.join(' · ')}</p>
+            {currentResult.queriesTried.length > 0 && (
+              <p>Queries tried: {currentResult.queriesTried.join(' · ')}</p>
             )}
+            <div className="source-status" aria-label="Source status">
+              {currentResult.diagnostics.map((item) => (
+                <span
+                  key={item.id}
+                  className={`source-status__chip source-status__chip--${item.status}`}
+                  title={item.detail}
+                >
+                  {item.label}
+                  <em>{SOURCE_STATUS_LABEL[item.status] ?? item.status}</em>
+                </span>
+              ))}
+            </div>
             <ul>
-              {result.diagnostics.map((item) => (
+              {currentResult.diagnostics.map((item) => (
                 <li key={item.id}>
                   {item.label}: {item.status} — {item.detail}
                   {item.tookMs !== undefined ? ` (${item.tookMs} ms)` : ''}
@@ -1163,11 +1317,13 @@ function SearchView({
                 </li>
               ))}
             </ul>
-            {result.actions.some((action) => action.query && action.query !== result.query) && (
+            {currentResult.actions.some(
+              (action) => action.query && action.query !== currentResult.query,
+            ) && (
               <div className="search__refinements">
                 <span>Try:</span>
-                {result.actions
-                  .filter((action) => action.query && action.query !== result.query)
+                {currentResult.actions
+                  .filter((action) => action.query && action.query !== currentResult.query)
                   .map((action) => {
                     const actionQuery = action.query;
                     if (!actionQuery) return null;
@@ -1188,7 +1344,7 @@ function SearchView({
       )}
 
       {loading && query.trim() && (
-        <p className="search__status">
+        <p className="search__status" role="status">
           {torMode
             ? 'Searching onion sources over Tor…'
             : 'Searching the web and preparing a sourced answer…'}
@@ -1200,6 +1356,7 @@ function SearchView({
           loading && result && result.query !== query.trim() ? 'results results--stale' : 'results'
         }
         aria-busy={loading}
+        aria-label="Search results"
       >
         {hits.map((hit) => (
           <li key={hit.id} className="result" data-search-score={hit.score}>
@@ -1228,17 +1385,17 @@ function SearchView({
         <p className="search__empty" role="status">
           {torIssue
             ? 'Tor search is unavailable.'
-            : result?.outcome === 'unconfigured'
+            : currentResult?.outcome === 'unconfigured'
               ? 'No search sources are connected.'
-              : result?.outcome === 'error'
+              : currentResult?.outcome === 'error'
                 ? 'Search could not be completed.'
-                : result?.outcome === 'partial'
+                : currentResult?.outcome === 'partial'
                   ? 'Some sources could not be reached; results may be incomplete.'
                   : 'No results found.'}
         </p>
       )}
 
-      {result && result.total > resultsPerPage && (
+      {currentResult && currentResult.total > resultsPerPage && (
         <div className="pager">
           <button type="button" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
             ← Previous
@@ -1279,7 +1436,7 @@ function SearchView({
 
       {answerRequested && answerHasProse && (
         <AnswerCard
-          data={answer}
+          data={currentAnswer}
           loading={answerLoading}
           citationsVisible={citationsVisible}
           region={region}
@@ -1328,8 +1485,8 @@ function DomainCard({ primary }: { primary: DomainPrimary }): JSX.Element {
       </div>
       {!primary.enabled && (
         <p className="notice">
-          Domain lookups are disabled. Enable them in Settings → Domain / IP lookups (the{' '}
-          <code>BEACON_LOOKUPS_ENABLED</code> env var only sets the boot default).
+          Domain lookups are off on this instance. Turn them on in Settings → Domain / IP
+          lookups to resolve the registration behind this domain.
         </p>
       )}
       {primary.enabled && !data && (
@@ -1405,8 +1562,8 @@ function IpCard({ primary }: { primary: IpPrimary }): JSX.Element {
       </div>
       {!primary.enabled && (
         <p className="notice">
-          IP lookups are disabled. Enable them in Settings → Domain / IP lookups (the{' '}
-          <code>BEACON_LOOKUPS_ENABLED</code> env var only sets the boot default).
+          IP lookups are off on this instance. Turn them on in Settings → Domain / IP lookups to
+          resolve the network behind this address.
         </p>
       )}
       {primary.enabled && !data && (
@@ -1911,6 +2068,11 @@ function AnswerCard({
           <span className="badge badge--muted">{data.denyCategory.replaceAll('_', ' ')}</span>
         )}
         {data?.cached && <span className="badge badge--muted">cached</span>}
+        {data && !data.denied && (data.distinctDomains ?? 0) > 0 && (
+          <span className="badge badge--muted">
+            {data.distinctDomains} independent site{data.distinctDomains === 1 ? '' : 's'}
+          </span>
+        )}
         {loading && <span className="search__updating" aria-hidden />}
         <span className="answer__spacer" />
         {data && !data.denied && (
@@ -1934,6 +2096,14 @@ function AnswerCard({
       {data && (
         <>
           <p className="answer__reason">{data.confidenceReason}</p>
+          {data.abstained && (
+            <p className="notice" role="status">
+              <strong>Insufficient evidence.</strong>{' '}
+              {data.missingParts && data.missingParts.length > 0
+                ? `This answer does not establish ${data.missingParts.join(', ')}.`
+                : 'Treat this as a partial answer — it is not backed by enough independent evidence.'}
+            </p>
+          )}
           {data.warnings.length > 0 && (
             <ul className="answer__gaps">
               {data.warnings.map((warning, i) => (
@@ -2485,10 +2655,12 @@ function PlateOptions({
         <input type="checkbox" checked={mot} onChange={(e) => onMot(e.target.checked)} /> MOT
         history
       </label>
-      <label>
-        <input type="checkbox" checked={index} onChange={(e) => onIndex(e.target.checked)} /> Save
-        to index
-      </label>
+      {getAdminToken() && (
+        <label>
+          <input type="checkbox" checked={index} onChange={(e) => onIndex(e.target.checked)} /> Save
+          to index
+        </label>
+      )}
       <label>
         Reference date
         <input
@@ -2540,7 +2712,7 @@ function PlateSearchCard({ initial }: { initial: PlateCheck }): JSX.Element {
         plate: initial.input,
         vehicle,
         mot,
-        index,
+        index: index && Boolean(getAdminToken()),
         referenceDate: referenceIso(referenceDate),
       })
       .then(setReport)
@@ -2600,7 +2772,7 @@ function PlateView({
         plate: input.trim(),
         vehicle,
         mot,
-        index,
+        index: index && Boolean(getAdminToken()),
         referenceDate: referenceIso(referenceDate),
       })
       .then((res) => {
@@ -2679,7 +2851,11 @@ function AboutView({
         openly while blocking admin write routes. See <code>docs/website.md</code> in the
         repository.
       </p>
-      <h3>API</h3>
+      <h3 id="api">API</h3>
+      <p>
+        Read-only endpoints are public; responses are JSON. Write routes require this instance&apos;s
+        admin token and may be disabled on public deployments.
+      </p>
       <ul>
         <li>
           <code>GET /api/search?q=…</code> · <code>GET /api/query?q=…</code>
@@ -2727,21 +2903,35 @@ function PrivacyView({ siteName }: { siteName: string }): JSX.Element {
       </ul>
       <h3>On this server</h3>
       <ul>
-        <li>The local search index is a JSON file on the host (or Docker volume).</li>
         <li>
-          Optional live web / scholarly / Tor lookups send your query to those upstream services
-          only when those sources are enabled.
+          Your query reaches this server, which fans it out to the web and scholarly sources that
+          are enabled. Those upstream services see the query (and the server&apos;s IP, not yours
+          directly).
         </li>
+        <li>The local search index is a JSON file on the host (or Docker volume).</li>
         <li>
           Optional LLM keys (Anthropic / OpenAI-compatible) are used only to rewrite answers from
           retrieved sources — never required for search itself.
         </li>
       </ul>
+      <h3>Third-party requests</h3>
+      <ul>
+        <li>
+          No analytics, advertising or tracking scripts are bundled with {siteName}. Fonts and all
+          other assets are served from this site, not a font CDN.
+        </li>
+        <li>
+          A reverse proxy, CDN or hosting provider in front of this instance (for example
+          Cloudflare) may collect request metadata such as IP address, user agent and full URL under
+          its own policy. That collection is controlled by the operator, not by Beacon.
+        </li>
+        <li>The operator may keep standard server access logs; ask them for retention details.</li>
+      </ul>
       <h3>Tor mode</h3>
       <p>
         When Tor is on, onion search and `.onion` browsing go through the configured SOCKS5h proxy.
-        Exit behaviour follows Tor; the Beacon process still sees the query so it can search and
-        render results.
+        Tor hides the destination from your local network; it does not hide the query from this
+        Beacon server, which still receives it so it can search and render results.
       </p>
       <h3>Operator note</h3>
       <p>
@@ -2963,6 +3153,7 @@ function SourcesSection({
   onReset?: () => void;
 }): JSX.Element {
   const [testing, setTesting] = useState<string | null>(null);
+  const canAdmin = Boolean(getAdminToken());
 
   const runTest = (id: string) => {
     setTesting(id);
@@ -2991,6 +3182,17 @@ function SourcesSection({
         Every source Beacon can actually use right now, derived live from its configuration —
         nothing here is hard-coded.
       </p>
+      <p className="notice">
+        SafeSearch is on by default. While enabled, DuckDuckGo, Brave, SearXNG and Mojeek are asked
+        to filter adult results; providers without a SafeSearch parameter are unaffected. Admins
+        can turn it off below.
+      </p>
+      {!canAdmin && providers?.some((p) => p.testable) && (
+        <p className="notice">
+          Connection tests are locked on this instance. Add the admin token under Settings → General
+          to test a source.
+        </p>
+      )}
       <div className="settings__fields">
         {serverDefsFor('sources', serverSettings, llmNames).map((def) => {
           const entry = serverSettings.find((e) => e.id === def.id);
@@ -3008,7 +3210,13 @@ function SourcesSection({
           );
         })}
       </div>
-      {!providers && <p className="notice">Loading…</p>}
+      {!providers && (
+        <p className="notice">
+          {canAdmin
+            ? 'Loading…'
+            : 'The source inventory is not public on this instance. Add the admin token under Settings → General to see it.'}
+        </p>
+      )}
       {providers &&
         PROVIDER_GROUPS.map((group) => {
           const items = providers.filter((p) => p.group === group);
@@ -3033,7 +3241,7 @@ function SourcesSection({
                         {relativeTime(p.lastCheckedAt, region)}
                       </span>
                     )}
-                    {p.testable && (
+                    {p.testable && canAdmin && (
                       <button
                         type="button"
                         className="btn btn--sm"
@@ -3184,6 +3392,7 @@ function AdvancedSection({
   onDocumentsChanged,
   pageSize,
   region,
+  adminUnlocked,
 }: {
   serverSettings: SettingsEntry[];
   llmNames: readonly string[];
@@ -3195,6 +3404,7 @@ function AdvancedSection({
   onDocumentsChanged: () => void;
   pageSize: number;
   region: unknown;
+  adminUnlocked: boolean;
 }): JSX.Element {
   const defs = serverSettings.map((entry) => serverEntryToDefinition(entry, llmNames));
   const byIds = (ids: string[]) =>
@@ -3239,6 +3449,12 @@ function AdvancedSection({
       <p className="notice">
         Developer-level configuration. Defaults are sensible — change these only if you know why.
       </p>
+      {serverSettings.length === 0 && (
+        <p className="notice">
+          Server settings are unavailable without this instance&apos;s admin token (Settings →
+          General).
+        </p>
+      )}
 
       <details className="settings__group">
         <summary>Ranking</summary>
@@ -3266,7 +3482,14 @@ function AdvancedSection({
       <details className="settings__group">
         <summary>Local index</summary>
         <div className="settings__fields">{byIds(LOCAL_INDEX_IDS).map(field)}</div>
-        <LibraryView onDone={onDocumentsChanged} pageSize={pageSize} region={region} />
+        {adminUnlocked ? (
+          <LibraryView onDone={onDocumentsChanged} pageSize={pageSize} region={region} />
+        ) : (
+          <p className="notice">
+            Document administration is locked on this instance. Add the admin token under Settings
+            → General to add, crawl, edit or remove indexed documents.
+          </p>
+        )}
         <h3 className="settings__subhead">Number plate checker (advanced)</h3>
         <PlateView
           onDone={onDocumentsChanged}
@@ -3492,6 +3715,61 @@ function HealthPanel({
   );
 }
 
+function AdminAccessPanel({ onChanged }: { onChanged: () => void }): JSX.Element {
+  const [token, setToken] = useState(getAdminToken());
+  const [saved, setSaved] = useState(false);
+  const apply = () => {
+    const next = token.trim();
+    setAdminToken(next);
+    setToken(next);
+    setSaved(true);
+    onChanged();
+  };
+  const forget = () => {
+    setAdminToken('');
+    setToken('');
+    setSaved(false);
+    onChanged();
+  };
+  return (
+    <details className="settings__group" open={!getAdminToken()}>
+      <summary>Instance administration</summary>
+      <p className="notice">
+        Server-side settings, indexing and crawling are protected on public deployments. Paste this
+        instance&apos;s admin token to edit them. It is kept in this browser tab only.
+      </p>
+      <div className="settings__token">
+        <label>
+          <span>Admin token</span>
+          <input
+            type="password"
+            value={token}
+            autoComplete="off"
+            placeholder="Token from BEACON_ADMIN_TOKEN"
+            onChange={(event) => {
+              setToken(event.target.value);
+              setSaved(false);
+            }}
+          />
+        </label>
+        <button type="button" className="btn btn--active" onClick={apply} disabled={!token.trim()}>
+          Use token
+        </button>
+        {getAdminToken() && (
+          <button type="button" className="btn" onClick={forget}>
+            Forget
+          </button>
+        )}
+      </div>
+      {saved && (
+        <p className="notice notice--ok" role="status">
+          Admin token saved for this tab.
+        </p>
+      )}
+    </details>
+  );
+}
+
 function SettingsView({
   health,
   onSettingsChanged,
@@ -3515,6 +3793,7 @@ function SettingsView({
   const [settingsQuery, setSettingsQuery] = useState('');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [adminUnlocked, setAdminUnlocked] = useState(() => Boolean(getAdminToken()));
 
   const refreshSettings = useCallback(() => {
     api
@@ -3548,6 +3827,14 @@ function SettingsView({
   };
 
   const handleServerChange = (def: SettingDefinition, raw: unknown) => {
+    if (!getAdminToken()) {
+      setServerErrors((prev) => ({
+        ...prev,
+        [def.id]:
+          'Server settings are read-only until this instance’s admin token is added under General.',
+      }));
+      return;
+    }
     setServerErrors((prev) => {
       if (!(def.id in prev)) return prev;
       const next = { ...prev };
@@ -3576,6 +3863,10 @@ function SettingsView({
   };
 
   const saveChanges = () => {
+    if (!getAdminToken()) {
+      setSaveError('Add this instance’s admin token under General before saving server settings.');
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     const patch: Record<string, boolean | number | string> = {};
@@ -3622,7 +3913,12 @@ function SettingsView({
     const clientIds = defs.filter((d) => d.scope === 'client').map((d) => d.id);
     const serverIds = defs.filter((d) => d.scope === 'server').map((d) => d.id);
     if (clientIds.length > 0) clientSettings.resetIds(clientIds);
-    if (serverIds.length > 0) {
+    if (serverIds.length > 0 && !getAdminToken()) {
+      setResetError(
+        'Add this instance’s admin token under General before restoring server defaults.',
+      );
+    }
+    if (serverIds.length > 0 && getAdminToken()) {
       api
         .resetSettings(serverIds)
         .then((res) => {
@@ -3711,6 +4007,19 @@ function SettingsView({
                 Appearance and display choices below are saved in this browser and keep applying
                 until you change them or restore defaults.
               </p>
+              <AdminAccessPanel
+                onChanged={() => {
+                  setAdminUnlocked(Boolean(getAdminToken()));
+                  refreshSettings();
+                  refreshAll();
+                }}
+              />
+              {!adminUnlocked && (
+                <p className="notice">
+                  Server-side settings are read-only on this visit. Add the admin token above to
+                  change indexing, crawling, providers or timeouts.
+                </p>
+              )}
               <SettingsSection
                 title="General"
                 section="general"
@@ -3788,6 +4097,7 @@ function SettingsView({
               onDocumentsChanged={refreshAll}
               pageSize={pageSize}
               region={region}
+              adminUnlocked={adminUnlocked}
             />
           )}
         </div>

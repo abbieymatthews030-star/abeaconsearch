@@ -1,0 +1,176 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+
+function envelope(
+  query: string,
+  options: {
+    titles?: string[];
+    outcome?: 'results' | 'empty' | 'partial' | 'unconfigured' | 'error';
+    diagnostics?: Array<Record<string, unknown>>;
+  } = {},
+) {
+  const titles = options.titles ?? [`${query.toUpperCase()} RESULT`];
+  const results = titles.map((title, index) => ({
+    id: String(index + 1),
+    title,
+    snippet: 'Mocked snippet',
+    url: `https://example.com/${encodeURIComponent(query)}/${index}`,
+    domain: 'example.com',
+    origin: 'web',
+    provider: 'Mock',
+    score: 1,
+    tags: [],
+  }));
+  return {
+    query,
+    intent: 'general',
+    outcome: options.outcome ?? 'results',
+    synthesis: 'possible',
+    local: {
+      query,
+      total: 0,
+      limit: 10,
+      offset: 0,
+      tookMs: 1,
+      hits: [],
+      facets: { tags: {}, sources: {} },
+    },
+    results,
+    total: results.length,
+    tookMs: 42,
+    attempted: ['Mock'],
+    queriesTried: [query],
+    diagnostics: options.diagnostics ?? [
+      {
+        id: 'mock',
+        label: 'Mock',
+        status: 'ok',
+        detail: 'mocked response',
+        missingEnv: [],
+        tookMs: 12,
+        resultCount: results.length,
+      },
+    ],
+    actions: [],
+  };
+}
+
+async function fulfillJson(route: Route, body: unknown): Promise<void> {
+  await route
+    .fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    .catch(() => {
+      /* the page may have aborted this request after a newer search started */
+    });
+}
+
+async function submitSearch(page: Page, query: string): Promise<void> {
+  await page.getByLabel('Search query').fill(query);
+  await page.locator('button[type="submit"]').click();
+}
+
+test('deep links get page metadata, client navigation updates the URL, and unknown pages are HTML 404s', async ({
+  page,
+}) => {
+  await page.goto('/about');
+  await expect(page).toHaveTitle('About Beacon Search');
+  await expect(page.getByRole('heading', { name: 'About Beacon Search' })).toBeVisible();
+
+  const siteNav = page.getByRole('navigation', { name: 'Site' });
+  await siteNav.getByRole('button', { name: 'Privacy' }).click();
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect(page).toHaveTitle('Privacy · Beacon Search');
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/about$/);
+  await expect(page).toHaveTitle('About Beacon Search');
+
+  await siteNav.getByRole('button', { name: 'Search' }).click();
+  await expect(page).toHaveURL(/\/search$/);
+  await expect(page).toHaveTitle('Search · Beacon Search');
+
+  const missing = await page.goto('/not-a-real-page');
+  expect(missing?.status()).toBe(404);
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+
+  const api = await page.request.get('/api/not-a-real-page');
+  expect(api.status()).toBe(404);
+  expect((await api.json()).error).toBe('not_found');
+});
+
+test('a slow earlier search never overwrites a newer one', async ({ page }) => {
+  await page.route('**/api/query*', async (route) => {
+    const q = new URL(route.request().url()).searchParams.get('q') ?? '';
+    if (q === 'alpha') {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route
+        .fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(envelope('alpha', { titles: ['ALPHA RESULT'] })),
+        })
+        .catch(() => {});
+      return;
+    }
+    if (q === 'beta') {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await fulfillJson(route, envelope('beta', { titles: ['BETA RESULT'] }));
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.goto('/');
+  await submitSearch(page, 'alpha');
+  await expect(page.locator('.search__status')).toBeVisible();
+  await submitSearch(page, 'beta');
+
+  await expect(page.getByText('BETA RESULT')).toBeVisible();
+  await page.waitForTimeout(1800);
+  await expect(page.getByText('ALPHA RESULT')).toHaveCount(0);
+});
+
+test('partial results are labelled and provider failures stay visible', async ({ page }) => {
+  await page.route('**/api/query*', async (route) => {
+    const q = new URL(route.request().url()).searchParams.get('q') ?? '';
+    if (q !== 'limited') return route.continue();
+    await fulfillJson(
+      route,
+      envelope('limited', {
+        titles: [],
+        outcome: 'partial',
+        diagnostics: [
+          {
+            id: 'duckduckgo',
+            label: 'DuckDuckGo',
+            status: 'rate_limited',
+            detail: 'rate limited by upstream',
+            missingEnv: [],
+          },
+        ],
+      }),
+    );
+  });
+
+  await page.goto('/');
+  await submitSearch(page, 'limited');
+  await expect(
+    page.getByText('Some sources could not be reached; results may be incomplete.'),
+  ).toBeVisible();
+
+  await page.getByText('Search details').click();
+  await expect(page.locator('.source-status__chip--rate_limited')).toContainText('rate-limited');
+});
+
+test('Tor mode reports a disabled instance instead of hanging', async ({ page }) => {
+  await page.goto('/');
+  const tor = page.getByRole('button', { name: 'Tor', exact: true });
+  await tor.click();
+  await expect(tor).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('status').filter({ hasText: /Tor is disabled/ })).toBeVisible();
+});
+
+test('a plate query renders the plate card from the offline checker', async ({ page }) => {
+  await page.goto('/');
+  await submitSearch(page, 'plate LA51ABC');
+  await expect(page.locator('.plate__mark')).toHaveText('LA51 ABC');
+  await expect(page.locator('.primary-card--plate')).toBeVisible();
+});

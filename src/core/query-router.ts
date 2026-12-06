@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import type { DomainLookup } from './lookups/domain.js';
 import type { IpLookup } from './lookups/ip.js';
+import { parsePlateQuery } from './plate/parse-query.js';
 import type { PlateCheck } from './plate/types.js';
 import { CALCULATION_RE, DOMAIN_RE, PLATE_RE } from './query-patterns.js';
 import type { SearchEnvelope } from './search/types.js';
@@ -11,6 +12,10 @@ export type QueryKind = 'domain' | 'ip' | 'calculation' | 'plate' | 'general';
 export interface ClassifiedQuery {
   kind: QueryKind;
   value: string;
+  /** Set for plate queries whose input contained more than one plausible token. */
+  ambiguous?: boolean;
+  /** Human-readable explanation of `ambiguous`. */
+  note?: string;
 }
 
 /**
@@ -21,10 +26,17 @@ export interface ClassifiedQuery {
 export function classifyQuery(raw: string): ClassifiedQuery {
   const q = raw.trim();
 
-  const plateMatch = /^plate\s+(\S+)/i.exec(q);
-  if (plateMatch || PLATE_RE.test(q)) {
-    const value = plateMatch?.[1] ?? q.replace(/^plate\s+/i, '').trim();
-    if (value) return { kind: 'plate', value };
+  if (PLATE_RE.test(q)) {
+    const parsed = parsePlateQuery(q.replace(/^plate\s+/i, ''));
+    if (parsed) {
+      return {
+        kind: 'plate',
+        value: parsed.value,
+        ...(parsed.ambiguous
+          ? { ambiguous: true, ...(parsed.note ? { note: parsed.note } : {}) }
+          : {}),
+      };
+    }
   }
 
   if (CALCULATION_RE.test(q)) return { kind: 'calculation', value: q };
@@ -67,4 +79,8 @@ export type PrimaryResult = DomainPrimary | IpPrimary | CalculationPrimary | Pla
 export interface UniversalQueryResponse extends SearchEnvelope {
   kind: QueryKind;
   primary: PrimaryResult | null;
+  /** True when the raw input was ambiguous (e.g. extra words after a plate). */
+  ambiguous?: boolean;
+  /** Explanation for `ambiguous`. */
+  queryNote?: string;
 }

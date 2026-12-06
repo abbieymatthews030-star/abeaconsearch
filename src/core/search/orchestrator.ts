@@ -128,10 +128,18 @@ function dedupe(items: Ranked[]): Ranked[] {
   return out;
 }
 
+const FAILURE_STATUSES = new Set<SearchDiagnostic['status']>([
+  'error',
+  'failed',
+  'rate_limited',
+  'disabled',
+  'partial',
+]);
+
 function outcomeFor(results: number, diagnostics: SearchDiagnostic[]): SearchOutcome {
   const providers = diagnostics.filter((item) => item.id !== 'local_index');
   const configured = providers.filter((item) => item.status !== 'not_configured');
-  const failed = providers.filter((item) => item.status === 'error');
+  const failed = providers.filter((item) => FAILURE_STATUSES.has(item.status));
   const incomplete = providers.filter(
     (item) => item.status === 'skipped' && /budget|exhaust|abort|unfinish/i.test(item.detail),
   );
@@ -277,11 +285,17 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
     resultCount: 0,
   };
   const diagnostics = [localDiagnostic, ...fan.attempts];
-  const attempted = [
-    ...fan.attempts
-      .filter((item) => item.status === 'ok' || item.status === 'error')
-      .map((item) => item.label),
-  ];
+  const CONTACTED_STATUSES = new Set<SearchDiagnostic['status']>([
+    'ok',
+    'partial',
+    'failed',
+    'error',
+    'rate_limited',
+    'skipped',
+  ]);
+  const attempted = fan.attempts
+    .filter((item) => CONTACTED_STATUSES.has(item.status))
+    .map((item) => item.label);
 
   return {
     query: query.trim(),

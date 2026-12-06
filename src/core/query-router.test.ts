@@ -21,8 +21,19 @@ describe('classifyQuery', () => {
     expect(classifyQuery('2024')).toEqual({ kind: 'general', value: '2024' });
   });
 
-  it('classifies "plate <reg>" and takes only the first token', () => {
-    expect(classifyQuery('plate ABC123 victoria')).toEqual({ kind: 'plate', value: 'ABC123' });
+  it('classifies spaced registration marks as one plate', () => {
+    expect(classifyQuery('plate AB12 CDE')).toEqual({ kind: 'plate', value: 'AB12CDE' });
+    expect(classifyQuery('plate  ab12   cde ')).toEqual({ kind: 'plate', value: 'AB12CDE' });
+    expect(classifyQuery('plate AB12 CDZ')).toEqual({ kind: 'plate', value: 'AB12CDZ' });
+  });
+
+  it('keeps the first token and flags trailing words as ambiguous', () => {
+    expect(classifyQuery('plate ABC123 victoria')).toEqual({
+      kind: 'plate',
+      value: 'ABC123',
+      ambiguous: true,
+      note: 'ignored extra words after the registration mark: "victoria"',
+    });
   });
 
   it('falls back to a plain search for everything else', () => {

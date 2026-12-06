@@ -1,5 +1,11 @@
 import type { WebResult, WebSearchProvider } from '../answer/providers/web-search.js';
 import { queryVariants } from './intent.js';
+import {
+  classifyProviderError,
+  failureLabel,
+  runResilient,
+  type ProviderFailureKind,
+} from './provider-runtime.js';
 import { webHitIsRelevant } from './relevance.js';
 import type { InvestigationOptions, SearchDiagnostic, SearchIntent } from './types.js';
 
@@ -142,6 +148,7 @@ async function runBackend(
   let rejectedHits = 0;
   let successfulResponses = 0;
   let skippedForBudget = false;
+  const failureKinds = new Set<ProviderFailureKind>();
 
   // Callers only pass backends that already have a provider (active filter).
   if (!provider) {
@@ -160,7 +167,14 @@ async function runBackend(
     }
     tried.push(variant);
     try {
-      const response = await provider.search(variant, options.limit, options.signal);
+      const response = await runResilient(
+        backend.id,
+        () => provider.search(variant, options.limit, options.signal),
+        {
+          key: `${variant}\u0000${options.limit}`,
+          signal: options.signal,
+        },
+      );
       const sanitized = usableHits(response);
       const found = sanitized.hits;
       rejectedHits += sanitized.rejected;
@@ -182,6 +196,8 @@ async function runBackend(
         }
       }
     } catch (err) {
+      const failure = classifyProviderError(err);
+      failureKinds.add(failure.kind);
       if (isAbortError(err) || options.signal?.aborted) {
         skippedForBudget = wasBudgetExhausted();
         if (!skippedForBudget && options.signal?.aborted) {
@@ -211,16 +227,39 @@ async function runBackend(
     };
   }
 
+  let status: SearchDiagnostic['status'] = 'ok';
+  if (errors.length > 0 && successfulResponses === 0) {
+    // Only a breaker that was already open (no real attempt this query) is
+    // reported as disabled; a breaker tripped by this query's own failures
+    // should show what actually went wrong.
+    const causes = [...failureKinds].filter((kind) => kind !== 'circuit_open');
+    if (causes.length === 0) status = 'disabled';
+    else if (causes.length === 1 && causes[0] === 'rate_limited') status = 'rate_limited';
+    else status = 'failed';
+  } else if (errors.length > 0 && hits.length === 0) {
+    // The provider answered at least one variant but every usable attempt failed:
+    // the source is up, yet this query got nothing from it.
+    status = 'partial';
+  }
+
+  const causes = [...failureKinds].filter((kind) => kind !== 'circuit_open');
+  const failureText =
+    causes.length > 0
+      ? causes.map((kind) => failureLabel(kind)).join(', ')
+      : failureKinds.has('circuit_open')
+        ? failureLabel('circuit_open')
+        : 'failed';
+
   return {
     hits,
     tried,
     diagnostic: {
       id: backend.id,
       label: backend.label,
-      status: errors.length > 0 && successfulResponses === 0 && hits.length === 0 ? 'error' : 'ok',
+      status,
       detail:
         errors.length > 0
-          ? `${hits.length > 0 ? `${hits.length} relevant` : 'no results'}; retried ${errors.length} failed response${errors.length === 1 ? '' : 's'} (${errors[errors.length - 1]})`
+          ? `${hits.length > 0 ? `${hits.length} relevant` : 'no results'}; retried ${errors.length} failed response${errors.length === 1 ? '' : 's'} (${failureText}: ${errors[errors.length - 1]})`
           : rejectedHits > 0
             ? `${hits.length} relevant; discarded ${rejectedHits} unusable result${rejectedHits === 1 ? '' : 's'}`
           : hits.length > 0

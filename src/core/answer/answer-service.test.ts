@@ -182,7 +182,9 @@ describe('AnswerService', () => {
     expect(llm.weave).toHaveBeenCalled();
     expect(res.synthesizer).toBe('llm-anthropic');
     expect(res.claims[0]?.supported).toBe(true);
-    expect(res.confidence).toBe('medium');
+    // One website, however authoritative, cannot corroborate itself.
+    expect(res.confidence).toBe('low');
+    expect(res.confidenceReason).toContain('single website');
   });
 
   it('falls back to the extractive weave when the LLM throws', async () => {

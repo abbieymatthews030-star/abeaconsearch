@@ -12,6 +12,7 @@ const TOUCHED = [
   'BEACON_SITE_URL',
   'BEACON_MOJEEK_API_KEY',
   'MOJEEK_API_KEY',
+  'BEACON_SAFE_SEARCH',
 ];
 
 describe('loadConfig', () => {
@@ -38,7 +39,8 @@ describe('loadConfig', () => {
     expect(config.tor.socksUrl).toBe('socks5h://127.0.0.1:9050');
     expect(config.site.name).toBe('Beacon Search');
     expect(config.site.url).toBe('');
-    expect(config.answer.searchBudgetMs).toBe(2_500);
+    expect(config.answer.safeSearch).toBe(true);
+    expect(config.answer.searchBudgetMs).toBe(6_000);
   });
 
   it('reads public site identity from the environment', () => {
@@ -66,6 +68,13 @@ describe('loadConfig', () => {
     expect(loadConfig().answer.mojeekApiKey).toBe('mojeek-test-key');
     process.env.BEACON_MOJEEK_API_KEY = 'prefixed-mojeek-test-key';
     expect(loadConfig().answer.mojeekApiKey).toBe('prefixed-mojeek-test-key');
+  });
+
+  it('disables SafeSearch only when explicitly turned off', () => {
+    process.env.BEACON_SAFE_SEARCH = '0';
+    expect(loadConfig().answer.safeSearch).toBe(false);
+    process.env.BEACON_SAFE_SEARCH = '1';
+    expect(loadConfig().answer.safeSearch).toBe(true);
   });
 
   it('merges a partial `plate` override instead of replacing it', () => {

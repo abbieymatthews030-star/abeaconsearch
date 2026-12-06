@@ -325,6 +325,20 @@ export const RUNTIME_SETTINGS: RuntimeSettingDefinition[] = [
     },
   },
   {
+    id: 'safeSearch',
+    label: 'SafeSearch',
+    description:
+      'Ask providers that support it (DuckDuckGo, Brave, SearXNG, Mojeek) to filter adult results. Turn off to request unfiltered results; providers without a SafeSearch parameter are unaffected.',
+    type: 'toggle',
+    section: 'sources',
+    advanced: false,
+    requiresRestart: false,
+    get: (c) => c.answer.safeSearch,
+    set: (c, v) => {
+      c.answer.safeSearch = Boolean(v);
+    },
+  },
+  {
     id: 'answerAllowPrivateHosts',
     label: 'Allow answer fetches to private hosts',
     description:

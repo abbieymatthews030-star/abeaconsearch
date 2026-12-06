@@ -50,7 +50,15 @@ export interface DisplayHit {
 export interface SearchDiagnostic {
   id: string;
   label: string;
-  status: 'ok' | 'error' | 'not_configured' | 'skipped';
+  status:
+    | 'ok'
+    | 'partial'
+    | 'error'
+    | 'failed'
+    | 'rate_limited'
+    | 'disabled'
+    | 'not_configured'
+    | 'skipped';
   detail: string;
   /** Env vars or settings that would enable this provider. Empty when nothing is missing. */
   missingEnv: string[];

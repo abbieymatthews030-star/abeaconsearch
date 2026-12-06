@@ -43,9 +43,17 @@ async function torFetchOnce(url: string, options: TorFetchOptions): Promise<TorF
 
   return new Promise<TorFetchResult>((resolve, reject) => {
     let settled = false;
+    const timers: { deadline?: NodeJS.Timeout; onAbort?: () => void } = {};
+    const cleanup = () => {
+      if (timers.deadline) clearTimeout(timers.deadline);
+      if (options.signal && timers.onAbort) {
+        options.signal.removeEventListener('abort', timers.onAbort);
+      }
+    };
     const fail = (error: Error) => {
       if (settled) return;
       settled = true;
+      cleanup();
       reject(error);
     };
 
@@ -76,6 +84,7 @@ async function torFetchOnce(url: string, options: TorFetchOptions): Promise<TorF
         res.on('end', () => {
           if (settled) return;
           settled = true;
+          cleanup();
           const headers = new Headers();
           for (const [key, value] of Object.entries(res.headers)) {
             if (value === undefined) continue;
@@ -97,18 +106,24 @@ async function torFetchOnce(url: string, options: TorFetchOptions): Promise<TorF
       },
     );
 
-    const onAbort = () => {
+    timers.onAbort = () => {
       req.destroy();
       fail(new Error('aborted'));
     };
     if (options.signal) {
       if (options.signal.aborted) {
-        onAbort();
+        timers.onAbort();
         return;
       }
-      options.signal.addEventListener('abort', onAbort, { once: true });
+      options.signal.addEventListener('abort', timers.onAbort, { once: true });
     }
 
+    // `timeout` only fires on socket inactivity; a proxy that trickles bytes
+    // can keep a request alive forever. Enforce a wall-clock deadline too.
+    timers.deadline = setTimeout(() => {
+      req.destroy();
+      fail(new Error(`Tor request exceeded its ${timeoutMs}ms deadline`));
+    }, timeoutMs);
     req.on('timeout', () => {
       req.destroy();
       fail(new Error(`Tor request timed out after ${timeoutMs}ms`));

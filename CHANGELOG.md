@@ -12,11 +12,51 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   dark), text size, content width, spacious density, reduce motion, and
   toggles for snippets, result meta, tags, and search suggestions. Choices
   stay in `localStorage` until changed or restored.
+- **SafeSearch:** on by default (`BEACON_SAFE_SEARCH`), sent to every provider
+  that supports it (DuckDuckGo `kp`, Brave `safesearch`, SearXNG `safesearch`,
+  Mojeek `safe`). Exposed as a runtime setting and described in Settings →
+  Sources; providers without the parameter are unaffected.
+- **Admin access from the web UI:** Settings accepts this instance's
+  `BEACON_ADMIN_TOKEN` (kept in the browser tab only) so indexing, crawling,
+  provider tests and server settings work again; anonymous visitors see
+  locked states instead of dead forms.
+
+### Security
+
+- **Security headers + CSP:** every response sends a strict
+  `Content-Security-Policy` (`script-src 'self'`), `X-Content-Type-Options`,
+  `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, and HSTS
+  over HTTPS. The inline theme bootstrap moved to `/theme-init.js` and Google
+  Fonts were dropped so the bundle is fully self-hosted.
+- **CORS allowlist:** cross-origin browser access is opt-in via
+  `BEACON_CORS_ORIGIN` (blank = same-origin only); arbitrary and `null`
+  origins are never reflected, and credentials stay disabled.
+- **Diagnostics gated:** `/api/settings`, `/api/providers` and
+  `/api/diagnostics` require the admin token unless the operator sets
+  `BEACON_PUBLIC_DIAGNOSTICS=true`; public health and Tor status no longer
+  expose the SOCKS URL, data paths or persist errors.
+- **Privacy copy matches behaviour:** the Privacy page now states the actual
+  third-party requests (search providers, fetched result pages, no bundled
+  analytics/CDN assets) and that Tor mode hides queries from the network but
+  not from the Beacon server.
 
 ### Changed
 
+- **Real deep links and SEO:** `/about`, `/privacy`, `/history`, `/settings` and
+  `/search` now render the app shell with page-specific titles, descriptions,
+  robots and canonical URLs (plus a `/docs` → `/about` redirect). Client
+  navigation uses the History API with back/forward support, old `#hash`
+  bookmarks still work, unknown HTML paths get a themed HTML 404, and `/api/*`
+  keeps returning JSON 404s. Sitemap and robots rules updated.
+- **Latency visibility:** `/api/query` and `/api/answer` emit a
+  `Server-Timing` header and feed bounded rolling p50/p95/max windows exposed
+  in `/api/diagnostics` (admin-gated), so the 6s search budget can be checked
+  against real traffic.
+- **Accessibility pass:** skip-to-content link, main landmark focus on tab
+  changes, labelled result list, and polite live regions for search progress,
+  result counts and empty/partial states.
 - **Faster live search:** `/api/query` no longer waits for every web backend.
-  A shared search budget (`BEACON_SEARCH_BUDGET_MS`, default 2.5s) aborts slow
+  A shared search budget (`BEACON_SEARCH_BUDGET_MS`, default 6s) aborts slow
   providers; everyday queries use a fast tier (Brave / Tavily / SearXNG /
   DuckDuckGo / Wikipedia) first and only call scholarly / archive sources when
   the query looks research-shaped or the fast tier is empty. DuckDuckGo races

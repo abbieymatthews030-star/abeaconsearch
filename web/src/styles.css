@@ -19,7 +19,7 @@
   --warn: #8a6d00;
   --fail: #b0241c;
 
-  --mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
   --maxw: 44rem;
   --home-maxw: 34rem;
   --base-font: 13px;
@@ -553,8 +553,27 @@ h3 {
   border-bottom-color: var(--fg);
 }
 
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 120;
+  padding: 0.6rem 1rem;
+  background: var(--fg);
+  color: var(--bg);
+  border-radius: 0 0 0.4rem 0;
+}
+
+.skip-link:focus {
+  left: 0;
+}
+
 .app__main {
   min-height: 40vh;
+}
+
+.app__main:focus {
+  outline: none;
 }
 
 .app[data-stage='home'] .app__main {
@@ -1163,6 +1182,40 @@ button {
 .notice--ok::before {
   content: 'ok ';
 }
+
+.source-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.6rem 0 0;
+}
+
+.source-status__chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  border: 1px solid var(--hair);
+  padding: 0.12rem 0.45rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.source-status__chip em {
+  font-style: normal;
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+
+.source-status__chip--ok em { color: var(--ok); }
+.source-status__chip--partial em { color: var(--warn, #b58900); }
+.source-status__chip--rate_limited em,
+.source-status__chip--failed em,
+.source-status__chip--error em { color: var(--fail); }
+.source-status__chip--disabled em,
+.source-status__chip--skipped em,
+.source-status__chip--not_configured em { color: var(--faint); }
 
 /* ============================================================
    Forms
@@ -2317,6 +2370,27 @@ button {
 .settings__fields {
   display: flex;
   flex-direction: column;
+}
+
+.settings__token {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.settings__token label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  flex: 1 1 16rem;
+}
+
+.settings__token input {
+  width: 100%;
 }
 
 .setting {

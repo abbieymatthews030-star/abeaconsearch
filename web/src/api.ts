@@ -112,14 +112,17 @@ export interface HealthResponse {
   plateChecks: { vehicleData: boolean; motHistory: boolean };
   answer: { enabled: boolean; autoAnswer: boolean; webSearch: string | null; llm: string[] };
   lookups: { enabled: boolean };
-  tor?: { enabled: boolean; socksUrl: string };
+  tor?: { enabled: boolean; socksUrl?: string };
   site?: { name: string; url: string };
 }
 
 export interface TorStatusResponse {
   enabled: boolean;
-  socksUrl: string;
+  socksUrl?: string;
   reachable: boolean;
+  /** Reachable *and* the onion index answers — the only state where search works. */
+  searchable: boolean;
+  status: 'ok' | 'unreachable' | 'search-failed';
   isTor?: boolean;
   exitIp?: string;
   error?: string;
@@ -134,6 +137,25 @@ export interface DocumentsResponse {
 }
 
 const BASE = import.meta.env.VITE_API_BASE ?? '';
+const ADMIN_TOKEN_KEY = 'beacon:admin-token';
+
+/** Admin token for this tab only; server writes are refused without it. */
+export function getAdminToken(): string {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminToken(token: string): void {
+  try {
+    if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
+    else sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch {
+    /* storage can be blocked; writes will simply stay unauthorized */
+  }
+}
 
 export function apiUrl(path: string): string {
   if (/^https?:\/\//i.test(path) || !path.startsWith('/')) return path;
@@ -171,19 +193,61 @@ function errorMessage(payload: unknown, status: number): string {
   return parts.length > 0 ? `${message} ${parts.join('; ')}` : message;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * Every request gets a client-side deadline. Without one, a stuck upstream
+ * (e.g. a Tor SOCKS proxy that accepts connections but never answers) leaves
+ * the UI spinning forever with no way to recover.
+ */
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  timeoutMs = 15_000,
+): Promise<T> {
+  const external = init?.signal ?? undefined;
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  external?.addEventListener('abort', onExternalAbort);
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : undefined;
   let response: Response;
   try {
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      ...(init?.headers as Record<string, string> | undefined),
+    };
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const adminToken = getAdminToken();
+    const gatedRead = /^\/api\/(settings|providers|diagnostics)(\/|$)/.test(path);
+    if (
+      adminToken &&
+      (gatedRead || (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'))
+    ) {
+      headers.authorization = headers.authorization ?? `Bearer ${adminToken}`;
+    }
     response = await fetch(`${BASE}${path}`, {
       ...init,
-      headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+      signal: controller.signal,
+      headers,
     });
   } catch (error) {
+    if (timedOut) {
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s — try again`);
+    }
+    if (external?.aborted) throw error;
     throw new Error(
       error instanceof Error
         ? `Network error: ${error.message}`
         : 'Network error talking to the API',
     );
+  } finally {
+    if (timer) clearTimeout(timer);
+    external?.removeEventListener('abort', onExternalAbort);
   }
   const text = await response.text();
   let payload: unknown = null;
@@ -257,7 +321,9 @@ export const api = {
     if (params.investigation?.preferPrimarySources) qs.set('preferPrimarySources', 'true');
     if (params.investigation?.seekCounterEvidence) qs.set('seekCounterEvidence', 'true');
     if (params.investigation?.searchArchives) qs.set('searchArchives', 'true');
-    return request<UniversalQueryResponse>(`/api/query?${qs.toString()}`, { signal });
+    // Tor searches can legitimately take a while; everything else should
+    // either answer or fail well before this.
+    return request<UniversalQueryResponse>(`/api/query?${qs.toString()}`, { signal }, 30_000);
   },
   suggest(q: string, signal?: AbortSignal, limit?: number): Promise<SuggestResponse> {
     const qs = new URLSearchParams({ q });
@@ -293,7 +359,7 @@ export const api = {
     if (fresh) qs.set('fresh', 'true');
     for (const url of urls ?? []) qs.append('urls', url);
     if (webOnly) qs.set('webOnly', 'true');
-    return request<AnswerResponse>(`/api/answer?${qs.toString()}`, { signal });
+    return request<AnswerResponse>(`/api/answer?${qs.toString()}`, { signal }, 45_000);
   },
   document(id: string): Promise<BeaconDocument> {
     return request<BeaconDocument>(`/api/documents/${encodeURIComponent(id)}`);

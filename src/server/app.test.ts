@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance, InjectOptions } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../core/config.js';
 import { createLogger } from '../core/logger.js';
 import { PersistentEngine } from '../core/store.js';
@@ -46,7 +46,7 @@ describe('HTTP API', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('requires the admin token for write routes but not for reads', async () => {
+  it('requires the admin token for writes and deployment diagnostics, but not public reads', async () => {
     const anon = { authorization: '' };
     const noToken = await app.inject({
       method: 'POST',
@@ -61,8 +61,16 @@ describe('HTTP API', () => {
       headers: { authorization: 'Bearer nope' },
     });
     expect(wrong.statusCode).toBe(401);
-    const viaHeader = await app.inject({ method: 'GET', url: '/api/settings', headers: anon });
-    expect(viaHeader.statusCode).toBe(200);
+    const publicRead = await app.inject({ method: 'GET', url: '/api/health', headers: anon });
+    expect(publicRead.statusCode).toBe(200);
+    const locked = await app.inject({ method: 'GET', url: '/api/settings', headers: anon });
+    expect(locked.statusCode).toBe(401);
+    const lockedProviders = await app.inject({
+      method: 'GET',
+      url: '/api/providers',
+      headers: anon,
+    });
+    expect(lockedProviders.statusCode).toBe(401);
     const alt = await app.inject({
       method: 'PATCH',
       url: '/api/settings',
@@ -70,6 +78,29 @@ describe('HTTP API', () => {
       payload: { crawlMaxPages: 7 },
     });
     expect(alt.statusCode).toBe(200);
+  });
+
+  it('serves deployment diagnostics anonymously only when explicitly opted in', async () => {
+    const config = loadConfig({
+      dataDir: dir,
+      indexFile: path.join(dir, 'public.json'),
+      webDir: path.join(dir, 'nonexistent-web'),
+      logLevel: 'silent',
+      persistDebounceMs: 0,
+      publicDiagnostics: true,
+    });
+    const engine = new PersistentEngine({ indexFile: config.indexFile, debounceMs: 0 });
+    await engine.load();
+    const publicApp = await buildApp({ config, engine });
+    await publicApp.ready();
+    try {
+      const providers = await publicApp.inject({ method: 'GET', url: '/api/providers' });
+      expect(providers.statusCode).toBe(200);
+      const diagnostics = await publicApp.inject({ method: 'GET', url: '/api/diagnostics' });
+      expect(diagnostics.statusCode).toBe(200);
+    } finally {
+      await publicApp.close();
+    }
   });
 
   it('refuses all admin writes when no token is configured', async () => {
@@ -94,6 +125,38 @@ describe('HTTP API', () => {
     }
   });
 
+  it('sets security headers and a CSP that keeps the bundle same-origin', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { 'x-forwarded-proto': 'https' },
+    });
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['x-frame-options']).toBe('DENY');
+    expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+    expect(res.headers['strict-transport-security']).toContain('max-age=');
+    const csp = String(res.headers['content-security-policy']);
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).not.toContain('fonts.googleapis.com');
+  });
+
+  it('never reflects arbitrary or opaque origins through CORS', async () => {
+    const evil = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(evil.headers['access-control-allow-origin']).toBeUndefined();
+    const opaque = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { origin: 'null' },
+    });
+    expect(opaque.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
   it('reports health identically on /health and /api/health', async () => {
     const api = await app.inject({ method: 'GET', url: '/api/health' });
     const bare = await app.inject({ method: 'GET', url: '/health' });
@@ -103,7 +166,7 @@ describe('HTTP API', () => {
       documents: 0,
       plateChecks: expect.any(Object),
       answer: { enabled: true, webSearch: null, llm: [] },
-      tor: { enabled: true, socksUrl: expect.stringContaining('socks') },
+      tor: { enabled: true },
       site: { name: 'Beacon Search', url: '' },
     });
     expect(Object.keys(bare.json()).sort()).toEqual(Object.keys(api.json()).sort());
@@ -145,11 +208,13 @@ describe('HTTP API', () => {
       expect(res.statusCode).toBe(200);
       const body = res.json();
       expect(body.kind).toBe('general');
-      expect(body.results).toEqual([]);
+      // Static directory entries still resolve the page; Ahmia failure is
+      // reported honestly as a partial result rather than an empty success.
+      expect(body.results.length).toBeGreaterThan(0);
       expect(body.outcome).toBe('partial');
       expect(
         body.diagnostics.some(
-          (d: { id: string; status: string }) => d.id === 'tor' && d.status === 'error',
+          (d: { id: string; status: string }) => d.id === 'tor' && d.status === 'partial',
         ),
       ).toBe(true);
     } finally {
@@ -475,5 +540,122 @@ describe('HTTP API', () => {
     expect(typeof body.uptimeSeconds).toBe('number');
     expect(typeof body.checkedAt).toBe('string');
     expect(Array.isArray(body.providers)).toBe(true);
+  });
+
+  it('records query latency and exposes it through Server-Timing and diagnostics', async () => {
+    const query = await app.inject({ method: 'GET', url: '/api/query?q=latency+sample' });
+    expect(query.statusCode).toBe(200);
+    expect(query.headers['server-timing']).toMatch(/^query;dur=\d/);
+
+    const diag = await app.inject({ method: 'GET', url: '/api/diagnostics' });
+    const latency = diag.json().latency;
+    expect(latency.query.count).toBeGreaterThan(0);
+    expect(typeof latency.query.p95).toBe('number');
+    expect(typeof latency.answer.count).toBe('number');
+  });
+});
+
+describe('SPA deep links, metadata and HTML 404s', () => {
+  let app: FastifyInstance;
+  let dir: string;
+
+  const SHELL = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Default title</title>
+<meta name="description" content="default description" />
+<meta name="robots" content="index,follow" />
+<link rel="canonical" href="https://example.test/" />
+<meta property="og:title" content="default" />
+<meta property="og:description" content="default description" />
+<meta property="og:url" content="https://example.test/" />
+<meta name="twitter:title" content="default" />
+<meta name="twitter:description" content="default description" />
+<script src="/theme-init.js"></script>
+</head><body><div id="root"></div></body></html>`;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'beacon-spa-'));
+    await writeFile(path.join(dir, 'index.html'), SHELL, 'utf8');
+    const config = loadConfig({
+      dataDir: dir,
+      indexFile: path.join(dir, 'index.json'),
+      webDir: dir,
+      site: { url: 'https://example.test' },
+      logLevel: 'silent',
+      persistDebounceMs: 0,
+    });
+    const engine = new PersistentEngine({ indexFile: config.indexFile, debounceMs: 0 });
+    await engine.load();
+    app = await buildApp({ config, engine });
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('serves a real /about page with its own title and canonical URL', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/about',
+      headers: { accept: 'text/html' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.body).toContain('<title>About Beacon Search</title>');
+    expect(res.body).toContain('content="index,follow"');
+    expect(res.body).toContain('<link rel="canonical" href="https://example.test/about" />');
+  });
+
+  it('keeps /search canonical to the landing page and marks it noindex', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/search',
+      headers: { accept: 'text/html' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('<title>Search · Beacon Search</title>');
+    expect(res.body).toContain('content="noindex,follow"');
+    expect(res.body).toContain('<link rel="canonical" href="https://example.test/" />');
+  });
+
+  it('accepts trailing slashes on SPA routes', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/privacy/',
+      headers: { accept: 'text/html' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('<title>Privacy · Beacon Search</title>');
+  });
+
+  it('redirects the legacy /docs alias to /about', async () => {
+    const res = await app.inject({ method: 'GET', url: '/docs' });
+    expect(res.statusCode).toBe(301);
+    expect(res.headers.location).toBe('/about');
+  });
+
+  it('returns an HTML 404 for unknown HTML routes and JSON for the API', async () => {
+    const html = await app.inject({
+      method: 'GET',
+      url: '/not-a-page',
+      headers: { accept: 'text/html' },
+    });
+    expect(html.statusCode).toBe(404);
+    expect(html.headers['content-type']).toContain('text/html');
+    expect(html.body).toContain('Page not found');
+
+    const json = await app.inject({
+      method: 'GET',
+      url: '/not-a-page',
+      headers: { accept: 'application/json' },
+    });
+    expect(json.statusCode).toBe(404);
+    expect(json.json().error).toBe('not_found');
+
+    const api = await app.inject({ method: 'GET', url: '/api/not-a-page' });
+    expect(api.statusCode).toBe(404);
+    expect(api.json().error).toBe('not_found');
   });
 });

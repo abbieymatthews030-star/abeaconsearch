@@ -6,6 +6,7 @@ import { crawl } from '../core/crawler.js';
 import { CalculationError, evaluateExpression } from '../core/lookups/calculator.js';
 import { lookupDomain } from '../core/lookups/domain.js';
 import { lookupIp } from '../core/lookups/ip.js';
+import { endpointLatency } from '../core/metrics.js';
 import type { PlateChecker } from '../core/plate/checker.js';
 import { plateCheckToDocument } from '../core/plate/index.js';
 import { ProbeCache, listProviders, testProvider } from '../core/providers.js';
@@ -18,9 +19,10 @@ import {
 import { runUniversalSearch } from '../core/search/orchestrator.js';
 import type { RuntimeSettingsStore } from '../core/runtime-settings.js';
 import type { PersistentEngine } from '../core/store.js';
+import { roundMs } from '../core/timing.js';
 import {
   browseOnion,
-  probeTorSocks,
+  getTorStatus,
   searchTorNetwork,
   torHitsToDisplay,
   type TorStatus,
@@ -70,7 +72,9 @@ export function healthPayload(
     indexEmpty: ctx.engine.size === 0,
     uptimeSeconds: Math.round(process.uptime()),
     lastPersistedAt: ctx.engine.lastPersistedAt,
-    lastPersistError: persistError,
+    // Storage errors can contain filesystem paths; only expose them on
+    // instances that opted into public diagnostics.
+    lastPersistError: ctx.config.publicDiagnostics ? persistError : null,
     plateChecks: ctx.plateChecker.capabilities,
     answer: answerCaps
       ? {
@@ -81,7 +85,7 @@ export function healthPayload(
     lookups: { enabled: ctx.config.lookups.enabled },
     tor: {
       enabled: ctx.config.tor.enabled,
-      socksUrl: ctx.config.tor.socksUrl,
+      ...(ctx.config.publicDiagnostics ? { socksUrl: ctx.config.tor.socksUrl } : {}),
     },
     site: {
       name: ctx.config.site.name,
@@ -109,6 +113,7 @@ async function runTorQuery(
   q: string,
   limit: number,
   offset: number,
+  signal?: AbortSignal,
 ): Promise<UniversalQueryResponse> {
   const started = performance.now();
   const emptyLocal = {
@@ -149,55 +154,29 @@ async function runTorQuery(
     };
   }
 
-  const probe = await probeTorSocks(
-    ctx.config.tor.socksUrl,
-    Math.min(ctx.config.tor.timeoutMs, 12_000),
-  );
-  if (!probe.ok) {
-    return {
-      query: q.trim(),
-      intent: 'general',
-      outcome: 'partial',
-      synthesis: 'not_applicable',
-      local: emptyLocal,
-      results: [],
-      total: 0,
-      tookMs: Number((performance.now() - started).toFixed(1)),
-      attempted: ['Tor'],
-      queriesTried: [q.trim()].filter(Boolean),
-      diagnostics: [
-        {
-          id: 'tor',
-          label: 'Tor',
-          status: 'error',
-          detail: `Tor SOCKS unreachable at ${ctx.config.tor.socksUrl}: ${probe.error}`,
-          missingEnv: [],
-          resultCount: 0,
-        },
-      ],
-      actions: [],
-      kind: 'general',
-      primary: null,
-    };
-  }
-
+  // No pre-flight probe: it doubles latency and can itself burn the whole
+  // deadline. The search below has a hard total budget and always returns.
   const { hits, diagnostics } = await searchTorNetwork(q, {
     socksUrl: ctx.config.tor.socksUrl,
-    timeoutMs: ctx.config.tor.timeoutMs,
+    timeoutMs: ctx.config.tor.searchTimeoutMs,
+    signal,
     limit: Math.min(Math.max(limit + offset, limit), 40),
   });
   const display = torHitsToDisplay(hits, q);
   const page = display.slice(offset, offset + limit);
+  const ahmiaHits = hits.filter((hit) => hit.provider === 'Ahmia').length;
   const detailParts = [
-    `${hits.length} onion result${hits.length === 1 ? '' : 's'}`,
+    `${hits.length} onion result${hits.length === 1 ? '' : 's'} (${ahmiaHits} from Ahmia index)`,
     diagnostics.ahmia ? `Ahmia: ${diagnostics.ahmia}` : 'Ahmia ok',
     `directory ${diagnostics.directory}`,
   ];
+  const partial = Boolean(diagnostics.ahmia) && page.length > 0;
+  const failed = Boolean(diagnostics.ahmia) && page.length === 0;
 
   return {
     query: q.trim(),
     intent: 'general',
-    outcome: page.length > 0 ? 'results' : 'empty',
+    outcome: failed ? 'error' : partial ? 'partial' : page.length > 0 ? 'results' : 'empty',
     synthesis: 'not_applicable',
     local: emptyLocal,
     results: page,
@@ -209,7 +188,7 @@ async function runTorQuery(
       {
         id: 'tor',
         label: 'Tor',
-        status: diagnostics.ahmia && hits.length === 0 ? 'error' : 'ok',
+        status: failed ? 'error' : partial ? 'partial' : 'ok',
         detail: detailParts.join(' · '),
         missingEnv: [],
         resultCount: hits.length,
@@ -372,10 +351,28 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
     // configured web provider. Domain / IP / plate / calculation cards still
     // attach alongside the result list. With `tor=true`, clearnet search is
     // skipped and results come only from onion / Tor-directory sources.
-    app.get('/query', async (request): Promise<UniversalQueryResponse> => {
+    app.get('/query', async (request, reply): Promise<UniversalQueryResponse> => {
+      const startedAt = performance.now();
+      const finish = (payload: UniversalQueryResponse): UniversalQueryResponse => {
+        const ms = roundMs(startedAt);
+        endpointLatency.query.record(ms);
+        reply.header('server-timing', `query;dur=${ms}`);
+        return payload;
+      };
       const query = universalQuerySchema.parse(request.query);
       if (query.tor) {
-        return runTorQuery(ctx, query.q, query.limit, query.offset);
+        // Tie the upstream Tor work to the client connection: if the browser
+        // navigates away, stop spending time on fetches nobody will read.
+        const controller = new AbortController();
+        const onClose = () => controller.abort();
+        request.raw.on('close', onClose);
+        try {
+          return finish(
+            await runTorQuery(ctx, query.q, query.limit, query.offset, controller.signal),
+          );
+        } finally {
+          request.raw.off('close', onClose);
+        }
       }
       const classified = classifyQuery(query.q);
       const investigation = {
@@ -396,17 +393,20 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         web: query.web,
         investigation: hasInvestigationOption ? investigation : undefined,
       });
+      const note = classified.ambiguous
+        ? { ambiguous: true, ...(classified.note ? { queryNote: classified.note } : {}) }
+        : {};
       if (classified.kind === 'plate') {
         const envelope = await searchPromise;
         const primary = await resolvePrimary(classified, config, plateChecker, engine);
-        return { ...envelope, kind: classified.kind, primary };
+        return finish({ ...envelope, kind: classified.kind, primary, ...note });
       }
       const [envelope, primary] = await Promise.all([
         searchPromise,
         resolvePrimary(classified, config, plateChecker, engine),
       ]);
 
-      return { ...envelope, kind: classified.kind, primary };
+      return finish({ ...envelope, kind: classified.kind, primary, ...note });
     });
 
     app.get('/tor/status', async (): Promise<TorStatus> => {
@@ -414,32 +414,21 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       if (!config.tor.enabled) {
         return {
           enabled: false,
-          socksUrl: config.tor.socksUrl,
+          ...(config.publicDiagnostics ? { socksUrl: config.tor.socksUrl } : {}),
           reachable: false,
-          error: 'Tor is disabled (BEACON_TOR_ENABLED=false)',
+          searchable: false,
+          status: 'unreachable',
+          error: 'Tor mode is disabled on this instance',
           checkedAt,
         };
       }
-      const probe = await probeTorSocks(
-        config.tor.socksUrl,
-        Math.min(config.tor.timeoutMs, 15_000),
-      );
-      if (probe.ok) {
-        return {
-          enabled: true,
-          socksUrl: config.tor.socksUrl,
-          reachable: true,
-          isTor: true,
-          exitIp: probe.exitIp,
-          checkedAt,
-        };
-      }
+      const status = await getTorStatus(config.tor.socksUrl, {
+        timeoutMs: Math.min(config.tor.timeoutMs, 10_000),
+      });
       return {
         enabled: true,
-        socksUrl: config.tor.socksUrl,
-        reachable: false,
-        error: probe.error,
-        checkedAt,
+        ...(config.publicDiagnostics ? { socksUrl: config.tor.socksUrl } : {}),
+        ...status,
       };
     });
 
@@ -478,12 +467,17 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       return { query: q.trim(), suggestions: engine.suggest(q, limit) };
     });
 
-    app.get('/answer', async (request) => {
+    app.get('/answer', async (request, reply) => {
       if (!ctx.answerService || !config.answer.enabled) {
         throw new HttpError(404, 'answer synthesis is disabled');
       }
       const { q, fresh, urls, webOnly } = answerQuerySchema.parse(request.query);
-      return ctx.answerService.answer(q, { fresh, urls, webOnly });
+      const startedAt = performance.now();
+      const result = await ctx.answerService.answer(q, { fresh, urls, webOnly });
+      const ms = roundMs(startedAt);
+      endpointLatency.answer.record(ms);
+      reply.header('server-timing', `answer;dur=${ms}`);
+      return result;
     });
 
     // --- Settings ---------------------------------------------------------
@@ -551,6 +545,10 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         lastPersistedAt: stats.lastPersistedAt,
         lastPersistError: persistError,
         providers,
+        latency: {
+          query: endpointLatency.query.snapshot(),
+          answer: endpointLatency.answer.snapshot(),
+        },
       };
     });
 

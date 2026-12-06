@@ -33,38 +33,10 @@
       content="Open-source full-text search engine. Real-time results, AI-powered answers, no account required."
     />
     <meta name="twitter:image" content="/og.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
+    <script src="/theme-init.js"></script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="sitemap" href="/sitemap.xml" type="application/xml" />
-    <script>
-      /* Apply saved theme / text size before paint to avoid a flash. */
-      (function () {
-        try {
-          var raw = localStorage.getItem('beacon:settings');
-          if (!raw) return;
-          var s = JSON.parse(raw);
-          if (!s || typeof s !== 'object') return;
-          var theme = s.colorTheme;
-          var root = document.documentElement;
-          if (theme === 'light' || theme === 'dark') {
-            root.setAttribute('data-theme', theme);
-            root.style.colorScheme = theme;
-          }
-          var size = s.textSize;
-          if (size === 'small' || size === 'medium' || size === 'large') {
-            root.setAttribute('data-text-size', size);
-          }
-        } catch (e) {
-          /* ignore corrupt prefs */
-        }
-      })();
-    </script>
     <!-- Structured Data: WebSite + SearchAction -->
     <script type="application/ld+json">
       {

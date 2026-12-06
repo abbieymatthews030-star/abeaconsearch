@@ -5,6 +5,9 @@ Disallow: /api/crawl
 Disallow: /api/index
 Disallow: /api/settings
 Disallow: /api/providers
+Disallow: /api/diagnostics
+Disallow: /settings
+Disallow: /history
 
 User-agent: Bingbot
 Allow: /
@@ -13,6 +16,9 @@ Disallow: /api/crawl
 Disallow: /api/index
 Disallow: /api/settings
 Disallow: /api/providers
+Disallow: /api/diagnostics
+Disallow: /settings
+Disallow: /history
 
 User-agent: GPTBot
 Allow: /
@@ -21,6 +27,9 @@ Disallow: /api/crawl
 Disallow: /api/index
 Disallow: /api/settings
 Disallow: /api/providers
+Disallow: /api/diagnostics
+Disallow: /settings
+Disallow: /history
 
 User-agent: OAI-SearchBot
 Allow: /
@@ -29,6 +38,9 @@ Disallow: /api/crawl
 Disallow: /api/index
 Disallow: /api/settings
 Disallow: /api/providers
+Disallow: /api/diagnostics
+Disallow: /settings
+Disallow: /history
 
 User-agent: ClaudeBot
 Allow: /
@@ -37,6 +49,9 @@ Disallow: /api/crawl
 Disallow: /api/index
 Disallow: /api/settings
 Disallow: /api/providers
+Disallow: /api/diagnostics
+Disallow: /settings
+Disallow: /history
 
 User-agent: PerplexityBot
 Allow: /
@@ -45,6 +60,9 @@ Disallow: /api/crawl
 Disallow: /api/index
 Disallow: /api/settings
 Disallow: /api/providers
+Disallow: /api/diagnostics
+Disallow: /settings
+Disallow: /history
 
 User-agent: Google-Extended
 Allow: /
@@ -53,6 +71,9 @@ Disallow: /api/crawl
 Disallow: /api/index
 Disallow: /api/settings
 Disallow: /api/providers
+Disallow: /api/diagnostics
+Disallow: /settings
+Disallow: /history
 
 User-agent: *
 Allow: /
@@ -61,5 +82,8 @@ Disallow: /api/crawl
 Disallow: /api/index
 Disallow: /api/settings
 Disallow: /api/providers
+Disallow: /api/diagnostics
+Disallow: /settings
+Disallow: /history
 
 Sitemap: https://abeaconsearch.com/sitemap.xml

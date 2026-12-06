@@ -3,6 +3,7 @@ import type { Logger } from '../logger.js';
 import { normalizeWhitespace, tokenize } from '../text.js';
 import { roundMs } from '../timing.js';
 import { deniedAnswerText, evaluateQueryContent, looksLikeModelRefusal } from './content-policy.js';
+import { computeConfidence } from './confidence.js';
 import { clusterCandidates, looksLikeIdentityQuery, type EntityCandidate } from './evidence.js';
 import {
   queryKeywords,
@@ -24,7 +25,6 @@ import { gatherSources, type EngineLike, type RetrievedSource } from './retrieva
 import type {
   AnswerCandidate,
   AnswerClaim,
-  AnswerConfidence,
   AnswerResponse,
   AnswerSource,
   DeniedCategory,
@@ -218,6 +218,9 @@ export class AnswerService {
         | 'identityConfidence'
         | 'sourceQuality'
         | 'searchGaps'
+        | 'abstained'
+        | 'distinctDomains'
+        | 'missingParts'
       >,
     ): AnswerResponse => {
       const citedIds = new Set(partial.claims.flatMap((c) => c.sourceIds));
@@ -250,8 +253,9 @@ export class AnswerService {
         });
       }
       return finish({
-        answer:
-          'No source was retrieved for this query and no language model is configured to generate an answer. Enable an LLM under Settings → AI, or add material through Crawl / Add so Beacon has something to answer from.',
+        answer: this.resolveSynthesizers().length > 0
+          ? 'No source was retrieved for this query. Try a broader or differently worded search, or check the source status below.'
+          : 'No source was retrieved for this query, and this instance has no language model configured to answer from general knowledge. Try a broader or differently worded search.',
         claims: [],
         confidence: 'none',
         confidenceReason: 'no sources could be retrieved from the index or the web',
@@ -373,56 +377,27 @@ export class AnswerService {
     const cleanAnswer = claims
       .map((c) => (c.supported ? c.text : `${c.text} (unverified)`))
       .join(' ');
-    const unsupportedRatio = claims.length === 0 ? 1 : 1 - supported.length / claims.length;
-
     const citedIds = new Set(claims.flatMap((c) => c.sourceIds));
     const citedSources = retrieved.filter((s) => citedIds.has(s.id));
     const conflicts = this.detectConflicts(grounded);
 
-    // --- Confidence, from evidence quality rather than just a source count --
-    const corroboration = citedSources.length;
-    const hasOfficialOrEstablished = citedSources.some(
-      (s) => s.trust === 'official' || s.trust === 'established',
-    );
-    const avgContentQuality = average(citedSources.map((s) => s.contentQualityScore));
+    // --- Confidence, from diverse, claim-level evidence ---------------------
+    const decision = computeConfidence({
+      query,
+      answerText: cleanAnswer,
+      claims,
+      sources: retrieved,
+      citedSources,
+      hasConflicts: conflicts.length > 0,
+      sentinelHit,
+      isIdentityQuery,
+    });
+    const confidence = decision.confidence;
+    const confidenceReason = decision.reason;
     const avgIdentity = isIdentityQuery
       ? average(citedSources.map((s) => s.identityMatchScore))
       : 1;
     const avgSourceQuality = average(citedSources.map((s) => s.sourceQualityScore));
-
-    let confidence: AnswerConfidence;
-    let confidenceReason: string;
-    if (sentinelHit || supported.length === 0) {
-      confidence = 'none';
-      confidenceReason = 'no statement in the answer could be tied to a retrieved source';
-    } else if (conflicts.length > 0) {
-      confidence = 'low';
-      confidenceReason = 'sources disagree on a related point — see search gaps below';
-    } else if (
-      corroboration >= 2 &&
-      hasOfficialOrEstablished &&
-      citedSources.some((s) => s.live) &&
-      avgIdentity >= 0.9 &&
-      unsupportedRatio === 0
-    ) {
-      confidence = 'high';
-      confidenceReason = `${corroboration} independent sources corroborate this, including a high-trust live fetch`;
-    } else if (
-      (corroboration >= 2 || hasOfficialOrEstablished) &&
-      avgContentQuality >= 0.5 &&
-      unsupportedRatio <= 0.5
-    ) {
-      confidence = 'medium';
-      confidenceReason =
-        corroboration >= 2
-          ? 'multiple sources broadly agree, though trust or identity confirmation is incomplete'
-          : 'one substantive, high-trust source supports this, without independent corroboration';
-    } else {
-      confidence = 'low';
-      confidenceReason = hasOfficialOrEstablished
-        ? `${Math.round(unsupportedRatio * 100)}% of statements could not be tied to a source`
-        : 'only weak, single-source, or low-quality evidence is available';
-    }
 
     if (confidence === 'none') {
       return await this.noneResponse(
@@ -445,8 +420,15 @@ export class AnswerService {
 
     const searchGaps = this.buildSearchGaps(retrieved, warnings);
     searchGaps.push(...conflicts);
-    if (corroboration === 1 && confidence !== 'high') {
-      searchGaps.push('No independent source currently corroborates this.');
+    if (decision.missingParts.length > 0) {
+      searchGaps.push(
+        `The answer does not address: ${decision.missingParts.join(', ')}. Try a more specific query.`,
+      );
+    }
+    if (decision.corroboratedClaims === 0 && confidence !== 'high') {
+      searchGaps.push('No independent source currently corroborates these statements.');
+    } else if (decision.distinctDomains <= 1 && confidence !== 'high') {
+      searchGaps.push('Every cited source is on the same website; corroboration is not independent.');
     }
 
     return finish({
@@ -459,6 +441,9 @@ export class AnswerService {
       identityConfidence: avgIdentity,
       sourceQuality: avgSourceQuality,
       searchGaps,
+      abstained: decision.abstained,
+      distinctDomains: decision.distinctDomains,
+      missingParts: decision.missingParts,
     });
   }
 
@@ -544,6 +529,7 @@ export class AnswerService {
       generatedAt: this.now().toISOString(),
       tookMs: roundMs(startedAt),
       cached: false,
+      abstained: true,
     };
   }
 
@@ -640,6 +626,7 @@ export class AnswerService {
       cached: false,
       confidence: 'none' as const,
       confidenceReason: 'the retrieved sources do not fully answer this question',
+      abstained: true,
       identityConfidence: isIdentityQuery ? 0 : 1,
       sourceQuality: 0,
       claims: [] as AnswerClaim[],
@@ -699,7 +686,7 @@ export class AnswerService {
       ...base,
       synthesizer: 'extractive',
       answer:
-        'Retrieved sources did not fully cover this question, and no language model is configured to generate a fuller answer. Enable an LLM under Settings → AI, or add more sources.',
+        'No retrieved source contained enough evidence to answer this question. Try rephrasing it, broadening the search, or checking which sources answered in Search details.',
     };
   }
 

@@ -8,7 +8,10 @@ export interface Config {
   webDir: string;
   logLevel: string;
   logPretty: boolean;
-  corsOrigin: string | boolean;
+  /** Exact browser origins allowed to call the API cross-origin. Empty = same-origin only. */
+  corsOrigin: string[];
+  /** Serve /api/settings, /api/providers and /api/diagnostics without the admin token. */
+  publicDiagnostics: boolean;
   persistDebounceMs: number;
   crawlUserAgent: string;
   crawlMaxPages: number;
@@ -43,6 +46,8 @@ export interface TorConfig {
   socksUrl: string;
   /** Per-request timeout for Tor SOCKS fetches (ms). */
   timeoutMs: number;
+  /** Hard wall-clock budget for a whole Tor search, including retries/fallbacks (ms). */
+  searchTimeoutMs: number;
 }
 
 export interface RateLimitConfig {
@@ -101,6 +106,12 @@ export interface AnswerConfig {
    * BEACON_KEYLESS_WEB_SEARCH=0 to disable.
    */
   keylessWebSearch: boolean;
+  /**
+   * Request strict SafeSearch from providers that support it (DuckDuckGo,
+   * Brave, SearXNG, Mojeek). On by default; set BEACON_SAFE_SEARCH=0 to send
+   * "off" instead. Providers without a SafeSearch parameter ignore it.
+   */
+  safeSearch: boolean;
 }
 
 export interface PlateConfig {
@@ -127,7 +138,10 @@ export const DEFAULT_LOOKUP_TIMEOUT_MS = 8_000;
 export const DEFAULT_HTTP_TIMEOUT_MS = 15_000;
 export const DEFAULT_PLATE_TIMEOUT_MS = 12_000;
 /** Default overall wait for live web search across all providers. */
-export const DEFAULT_SEARCH_BUDGET_MS = 2_500;
+// 2.5s was shorter than one provider's timeout + retry, so most live searches
+// ended "partial" by construction. This budget still caps the fan-out while
+// giving the paced, retried keyless sources a realistic chance to answer.
+export const DEFAULT_SEARCH_BUDGET_MS = 6_000;
 
 function readInt(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -206,7 +220,11 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     webDir: path.resolve(cwd, readString('BEACON_WEB_DIR', 'web/dist')),
     logLevel: readString('BEACON_LOG_LEVEL', nodeEnv === 'test' ? 'silent' : 'info'),
     logPretty: readBool('BEACON_LOG_PRETTY', nodeEnv === 'development'),
-    corsOrigin: readString('BEACON_CORS_ORIGIN', '') || true,
+    corsOrigin: readString('BEACON_CORS_ORIGIN', '')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+    publicDiagnostics: readBool('BEACON_PUBLIC_DIAGNOSTICS', false),
     persistDebounceMs: readInt('BEACON_PERSIST_DEBOUNCE_MS', 750),
     crawlUserAgent: readString('BEACON_CRAWL_USER_AGENT', DEFAULT_USER_AGENT),
     crawlMaxPages: readInt('BEACON_CRAWL_MAX_PAGES', 50),
@@ -262,6 +280,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
         'BEACON_KEYLESS_WEB_SEARCH',
         (process.env.NODE_ENV ?? 'development') !== 'test',
       ),
+      safeSearch: readBool('BEACON_SAFE_SEARCH', true),
     },
     lookups: {
       enabled: readBool('BEACON_LOOKUPS_ENABLED', true),
@@ -281,6 +300,9 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
         return raw.replace(/^socks5:\/\//i, 'socks5h://');
       })(),
       timeoutMs: readInt('BEACON_TOR_TIMEOUT_MS', 45_000),
+      // A search must always resolve (results, partial, or an error) well
+      // inside the client's request deadline — never stack several 45s fetches.
+      searchTimeoutMs: readInt('BEACON_TOR_SEARCH_TIMEOUT_MS', 18_000),
     },
   };
 
