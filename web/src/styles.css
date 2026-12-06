@@ -19,7 +19,7 @@
   --warn: #8a6d00;
   --fail: #b0241c;
 
-  --mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
   --maxw: 44rem;
   --home-maxw: 34rem;
   --base-font: 13px;

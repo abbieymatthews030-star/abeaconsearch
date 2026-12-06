@@ -75,7 +75,38 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }
   });
   registerErrorHandler(app);
-  await app.register(cors, { origin: config.corsOrigin });
+  // CORS is opt-in per origin. An empty allowlist means same-origin only, so a
+  // random site (or an opaque "null" origin) never gets a reflection. Public
+  // read endpoints stay usable by curl/server clients; CORS only binds browsers.
+  const allowedOrigins = new Set(config.corsOrigin);
+  await app.register(cors, {
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      if (origin === 'null') return cb(null, false);
+      cb(null, allowedOrigins.has(origin));
+    },
+    credentials: false,
+    methods: ['GET', 'HEAD', 'OPTIONS'],
+  });
+
+  app.addHook('onSend', async (request, reply, payload) => {
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('referrer-policy', 'strict-origin-when-cross-origin');
+    reply.header('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+    if (request.protocol === 'https') {
+      reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
+    }
+    // Routes that render untrusted HTML (the Tor browse proxy) set their own
+    // locked-down policy; never weaken it.
+    if (!reply.getHeader('content-security-policy')) {
+      reply.header(
+        'content-security-policy',
+        "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'",
+      );
+    }
+    return payload;
+  });
 
   // Admin write guard. Mirrors the Caddy rule in deploy/Caddyfile.public so a
   // host without that proxy (Railway, Render, Fly…) is still safe: writes to
@@ -92,22 +123,33 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     '/api/providers',
   ];
   const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-  app.addHook('onRequest', async (request, reply) => {
-    if (SAFE_METHODS.has(request.method)) return;
-    const urlPath = request.url.split('?')[0] ?? '';
-    if (!PROTECTED_PREFIXES.some((p) => urlPath.startsWith(p))) return;
+  // Deployment internals: configuration values, provider inventory and runtime
+  // diagnostics. Public only when the operator opts in; otherwise the admin
+  // token is required even for reads.
+  const DIAGNOSTIC_PATHS = ['/api/settings', '/api/providers', '/api/diagnostics'];
+  const diagnosticsPath = (urlPath: string) =>
+    DIAGNOSTIC_PATHS.some((p) => urlPath === p || urlPath.startsWith(`${p}/`));
 
-    if (!adminToken) {
-      return reply.status(403).send({
-        error: 'forbidden',
-        message: 'Admin writes are disabled on this server (BEACON_ADMIN_TOKEN is not set)',
-      });
-    }
+  app.addHook('onRequest', async (request, reply) => {
+    const urlPath = request.url.split('?')[0] ?? '';
+    const isWrite = !SAFE_METHODS.has(request.method);
+    const needsWriteAuth = isWrite && PROTECTED_PREFIXES.some((p) => urlPath.startsWith(p));
+    const needsReadAuth = !config.publicDiagnostics && diagnosticsPath(urlPath);
+    if (!needsWriteAuth && !needsReadAuth) return;
+
     const auth = request.headers.authorization;
     const header = request.headers['x-admin-token'];
     const supplied =
       (typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7).trim() : '') ||
       (typeof header === 'string' ? header.trim() : '');
+    if (!adminToken) {
+      return reply.status(403).send({
+        error: 'forbidden',
+        message: needsReadAuth
+          ? 'Diagnostics are not public on this instance'
+          : 'Admin writes are disabled on this server (BEACON_ADMIN_TOKEN is not set)',
+      });
+    }
     const suppliedBuf = Buffer.from(supplied);
     const ok =
       suppliedBuf.length === adminTokenBuf.length && timingSafeEqual(suppliedBuf, adminTokenBuf);

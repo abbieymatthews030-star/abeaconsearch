@@ -112,13 +112,13 @@ export interface HealthResponse {
   plateChecks: { vehicleData: boolean; motHistory: boolean };
   answer: { enabled: boolean; autoAnswer: boolean; webSearch: string | null; llm: string[] };
   lookups: { enabled: boolean };
-  tor?: { enabled: boolean; socksUrl: string };
+  tor?: { enabled: boolean; socksUrl?: string };
   site?: { name: string; url: string };
 }
 
 export interface TorStatusResponse {
   enabled: boolean;
-  socksUrl: string;
+  socksUrl?: string;
   reachable: boolean;
   /** Reachable *and* the onion index answers — the only state where search works. */
   searchable: boolean;
@@ -223,7 +223,11 @@ async function request<T>(
     };
     const method = (init?.method ?? 'GET').toUpperCase();
     const adminToken = getAdminToken();
-    if (adminToken && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const gatedRead = /^\/api\/(settings|providers|diagnostics)(\/|$)/.test(path);
+    if (
+      adminToken &&
+      (gatedRead || (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'))
+    ) {
       headers.authorization = headers.authorization ?? `Bearer ${adminToken}`;
     }
     response = await fetch(`${BASE}${path}`, {

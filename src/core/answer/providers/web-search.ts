@@ -27,6 +27,12 @@ export interface WebSearchProvider {
 interface ProviderConfig {
   timeoutMs: number;
   fetchImpl?: typeof fetch;
+  /** Ask providers that support it to filter adult results. Defaults to on. */
+  safeSearch?: boolean;
+}
+
+function safeSearchParam(config: ProviderConfig): boolean {
+  return config.safeSearch !== false;
 }
 
 /** Brave Search API — https://brave.com/search/api/ (free tier available). */
@@ -35,11 +41,13 @@ export class BraveSearchProvider implements WebSearchProvider {
   private readonly apiKey?: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly safeSearch: boolean;
 
   constructor(apiKey: string | undefined, config: ProviderConfig) {
     this.apiKey = apiKey?.trim() || undefined;
     this.timeoutMs = config.timeoutMs;
     this.fetchImpl = config.fetchImpl ?? fetch;
+    this.safeSearch = safeSearchParam(config);
   }
 
   get configured(): boolean {
@@ -48,7 +56,7 @@ export class BraveSearchProvider implements WebSearchProvider {
 
   async search(query: string, limit: number, signal?: AbortSignal): Promise<WebResult[]> {
     if (!this.apiKey) return [];
-    const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${Math.min(limit, 20)}`;
+    const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${Math.min(limit, 20)}&safesearch=${this.safeSearch ? 'strict' : 'off'}`;
     const response = await fetchWithTimeout(url, {
       headers: { accept: 'application/json', 'x-subscription-token': this.apiKey },
       timeoutMs: this.timeoutMs,
@@ -121,11 +129,13 @@ export class SearxngProvider implements WebSearchProvider {
   private readonly baseUrl?: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly safeSearch: boolean;
 
   constructor(baseUrl: string | undefined, config: ProviderConfig) {
     this.baseUrl = baseUrl?.trim().replace(/\/+$/, '') || undefined;
     this.timeoutMs = config.timeoutMs;
     this.fetchImpl = config.fetchImpl ?? fetch;
+    this.safeSearch = safeSearchParam(config);
   }
 
   get configured(): boolean {
@@ -134,7 +144,7 @@ export class SearxngProvider implements WebSearchProvider {
 
   async search(query: string, limit: number, signal?: AbortSignal): Promise<WebResult[]> {
     if (!this.baseUrl) return [];
-    const url = `${this.baseUrl}/search?format=json&q=${encodeURIComponent(query)}`;
+    const url = `${this.baseUrl}/search?format=json&q=${encodeURIComponent(query)}&safesearch=${this.safeSearch ? 2 : 0}`;
     const response = await fetchWithTimeout(url, {
       headers: { accept: 'application/json' },
       timeoutMs: this.timeoutMs,
@@ -162,11 +172,13 @@ export class MojeekSearchProvider implements WebSearchProvider {
   private readonly apiKey?: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly safeSearch: boolean;
 
   constructor(apiKey: string | undefined, config: ProviderConfig) {
     this.apiKey = apiKey?.trim() || undefined;
     this.timeoutMs = config.timeoutMs;
     this.fetchImpl = config.fetchImpl ?? fetch;
+    this.safeSearch = safeSearchParam(config);
   }
 
   get configured(): boolean {
@@ -181,6 +193,7 @@ export class MojeekSearchProvider implements WebSearchProvider {
     url.searchParams.set('t', String(Math.min(Math.max(limit, 1), 20)));
     url.searchParams.set('fmt', 'json');
     url.searchParams.set('dlen', '320');
+    url.searchParams.set('safe', this.safeSearch ? '1' : '0');
     const response = await fetchWithTimeout(url.toString(), {
       headers: { accept: 'application/json', 'user-agent': DEFAULT_USER_AGENT },
       timeoutMs: this.timeoutMs,
@@ -249,10 +262,12 @@ export class DuckDuckGoProvider implements WebSearchProvider {
   readonly configured = true;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly safeSearch: boolean;
 
   constructor(config: ProviderConfig) {
     this.timeoutMs = config.timeoutMs;
     this.fetchImpl = config.fetchImpl ?? fetch;
+    this.safeSearch = safeSearchParam(config);
   }
 
   async search(query: string, limit: number, signal?: AbortSignal): Promise<WebResult[]> {
@@ -297,7 +312,7 @@ export class DuckDuckGoProvider implements WebSearchProvider {
         'content-type': 'application/x-www-form-urlencoded',
         'user-agent': DUCKDUCKGO_BROWSER_UA,
       },
-      body: `q=${encodeURIComponent(query)}&kl=wt-wt`,
+      body: `q=${encodeURIComponent(query)}&kl=wt-wt&kp=${this.safeSearch ? 1 : -1}`,
       timeoutMs: this.timeoutMs,
       fetchImpl: this.fetchImpl,
       parentSignal: signal,
@@ -418,7 +433,11 @@ export function describeWebProviders(
   config: AnswerConfig,
   fetchImpl?: typeof fetch,
 ): WebProviderSpec[] {
-  const providerConfig: ProviderConfig = { timeoutMs: config.fetchTimeoutMs, fetchImpl };
+  const providerConfig: ProviderConfig = {
+    timeoutMs: config.fetchTimeoutMs,
+    fetchImpl,
+    safeSearch: config.safeSearch ?? true,
+  };
   const brave = new BraveSearchProvider(config.braveApiKey, providerConfig);
   const tavily = new TavilySearchProvider(config.tavilyApiKey, providerConfig);
   const searxng = new SearxngProvider(config.searxngUrl, providerConfig);

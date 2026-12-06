@@ -70,7 +70,9 @@ export function healthPayload(
     indexEmpty: ctx.engine.size === 0,
     uptimeSeconds: Math.round(process.uptime()),
     lastPersistedAt: ctx.engine.lastPersistedAt,
-    lastPersistError: persistError,
+    // Storage errors can contain filesystem paths; only expose them on
+    // instances that opted into public diagnostics.
+    lastPersistError: ctx.config.publicDiagnostics ? persistError : null,
     plateChecks: ctx.plateChecker.capabilities,
     answer: answerCaps
       ? {
@@ -81,7 +83,7 @@ export function healthPayload(
     lookups: { enabled: ctx.config.lookups.enabled },
     tor: {
       enabled: ctx.config.tor.enabled,
-      socksUrl: ctx.config.tor.socksUrl,
+      ...(ctx.config.publicDiagnostics ? { socksUrl: ctx.config.tor.socksUrl } : {}),
     },
     site: {
       name: ctx.config.site.name,
@@ -401,18 +403,22 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       if (!config.tor.enabled) {
         return {
           enabled: false,
-          socksUrl: config.tor.socksUrl,
+          ...(config.publicDiagnostics ? { socksUrl: config.tor.socksUrl } : {}),
           reachable: false,
           searchable: false,
           status: 'unreachable',
-          error: 'Tor is disabled (BEACON_TOR_ENABLED=false)',
+          error: 'Tor mode is disabled on this instance',
           checkedAt,
         };
       }
       const status = await getTorStatus(config.tor.socksUrl, {
         timeoutMs: Math.min(config.tor.timeoutMs, 10_000),
       });
-      return { enabled: true, socksUrl: config.tor.socksUrl, ...status };
+      return {
+        enabled: true,
+        ...(config.publicDiagnostics ? { socksUrl: config.tor.socksUrl } : {}),
+        ...status,
+      };
     });
 
     app.get('/tor/browse', async (request, reply) => {

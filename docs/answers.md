@@ -23,7 +23,10 @@ response is explicit about trust, citations, and the narrow deny list.
      DuckDuckGo / Wikipedia and scholarly / archive sources (OpenAlex,
      Semantic Scholar, Crossref, arXiv, Europe PMC, Wikidata, Internet Archive,
      Open Library, DOAJ, Library of Congress, Project Gutenberg) when
-     `BEACON_KEYLESS_WEB_SEARCH` is on.
+     `BEACON_KEYLESS_WEB_SEARCH` is on. Providers with a SafeSearch parameter
+     (DuckDuckGo, Brave, SearXNG, Mojeek) receive a strict request while
+     `BEACON_SAFE_SEARCH` is on (the default); set it to `0` to request
+     unfiltered results.
      Top URLs are fetched through the SSRF guard (`hostIsPrivate`) and
      `robots.txt`, then reduced to readable text. Unreachable / blocked URLs
      become `warnings`.

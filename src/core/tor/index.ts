@@ -18,7 +18,8 @@ import type { TorSearchStatus } from './status.js';
 
 export interface TorStatus extends TorSearchStatus {
   enabled: boolean;
-  socksUrl: string;
+  /** Only exposed when public diagnostics are enabled. */
+  socksUrl?: string;
   /** @deprecated alias of `searchable`, kept for older clients. */
   reachable: boolean;
 }

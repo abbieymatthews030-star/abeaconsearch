@@ -46,7 +46,7 @@ describe('HTTP API', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('requires the admin token for write routes but not for reads', async () => {
+  it('requires the admin token for writes and deployment diagnostics, but not public reads', async () => {
     const anon = { authorization: '' };
     const noToken = await app.inject({
       method: 'POST',
@@ -61,8 +61,16 @@ describe('HTTP API', () => {
       headers: { authorization: 'Bearer nope' },
     });
     expect(wrong.statusCode).toBe(401);
-    const viaHeader = await app.inject({ method: 'GET', url: '/api/settings', headers: anon });
-    expect(viaHeader.statusCode).toBe(200);
+    const publicRead = await app.inject({ method: 'GET', url: '/api/health', headers: anon });
+    expect(publicRead.statusCode).toBe(200);
+    const locked = await app.inject({ method: 'GET', url: '/api/settings', headers: anon });
+    expect(locked.statusCode).toBe(401);
+    const lockedProviders = await app.inject({
+      method: 'GET',
+      url: '/api/providers',
+      headers: anon,
+    });
+    expect(lockedProviders.statusCode).toBe(401);
     const alt = await app.inject({
       method: 'PATCH',
       url: '/api/settings',
@@ -70,6 +78,29 @@ describe('HTTP API', () => {
       payload: { crawlMaxPages: 7 },
     });
     expect(alt.statusCode).toBe(200);
+  });
+
+  it('serves deployment diagnostics anonymously only when explicitly opted in', async () => {
+    const config = loadConfig({
+      dataDir: dir,
+      indexFile: path.join(dir, 'public.json'),
+      webDir: path.join(dir, 'nonexistent-web'),
+      logLevel: 'silent',
+      persistDebounceMs: 0,
+      publicDiagnostics: true,
+    });
+    const engine = new PersistentEngine({ indexFile: config.indexFile, debounceMs: 0 });
+    await engine.load();
+    const publicApp = await buildApp({ config, engine });
+    await publicApp.ready();
+    try {
+      const providers = await publicApp.inject({ method: 'GET', url: '/api/providers' });
+      expect(providers.statusCode).toBe(200);
+      const diagnostics = await publicApp.inject({ method: 'GET', url: '/api/diagnostics' });
+      expect(diagnostics.statusCode).toBe(200);
+    } finally {
+      await publicApp.close();
+    }
   });
 
   it('refuses all admin writes when no token is configured', async () => {
@@ -94,6 +125,38 @@ describe('HTTP API', () => {
     }
   });
 
+  it('sets security headers and a CSP that keeps the bundle same-origin', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { 'x-forwarded-proto': 'https' },
+    });
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['x-frame-options']).toBe('DENY');
+    expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+    expect(res.headers['strict-transport-security']).toContain('max-age=');
+    const csp = String(res.headers['content-security-policy']);
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).not.toContain('fonts.googleapis.com');
+  });
+
+  it('never reflects arbitrary or opaque origins through CORS', async () => {
+    const evil = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(evil.headers['access-control-allow-origin']).toBeUndefined();
+    const opaque = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { origin: 'null' },
+    });
+    expect(opaque.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
   it('reports health identically on /health and /api/health', async () => {
     const api = await app.inject({ method: 'GET', url: '/api/health' });
     const bare = await app.inject({ method: 'GET', url: '/health' });
@@ -103,7 +166,7 @@ describe('HTTP API', () => {
       documents: 0,
       plateChecks: expect.any(Object),
       answer: { enabled: true, webSearch: null, llm: [] },
-      tor: { enabled: true, socksUrl: expect.stringContaining('socks') },
+      tor: { enabled: true },
       site: { name: 'Beacon Search', url: '' },
     });
     expect(Object.keys(bare.json()).sort()).toEqual(Object.keys(api.json()).sort());

@@ -501,7 +501,6 @@ export function App(): JSX.Element {
       .catch(() =>
         setTorStatus({
           enabled: false,
-          socksUrl: '',
           reachable: false,
           searchable: false,
           status: 'unreachable',
@@ -510,7 +509,7 @@ export function App(): JSX.Element {
         }),
       );
     return () => controller.abort();
-  }, [torMode, health?.tor?.socksUrl]);
+  }, [torMode, health?.tor?.enabled]);
 
   const siteName = health?.site?.name?.trim() || 'Beacon Search';
   const canonicalHost = siteHost(health?.site?.url);
@@ -2824,21 +2823,35 @@ function PrivacyView({ siteName }: { siteName: string }): JSX.Element {
       </ul>
       <h3>On this server</h3>
       <ul>
-        <li>The local search index is a JSON file on the host (or Docker volume).</li>
         <li>
-          Optional live web / scholarly / Tor lookups send your query to those upstream services
-          only when those sources are enabled.
+          Your query reaches this server, which fans it out to the web and scholarly sources that
+          are enabled. Those upstream services see the query (and the server&apos;s IP, not yours
+          directly).
         </li>
+        <li>The local search index is a JSON file on the host (or Docker volume).</li>
         <li>
           Optional LLM keys (Anthropic / OpenAI-compatible) are used only to rewrite answers from
           retrieved sources — never required for search itself.
         </li>
       </ul>
+      <h3>Third-party requests</h3>
+      <ul>
+        <li>
+          No analytics, advertising or tracking scripts are bundled with {siteName}. Fonts and all
+          other assets are served from this site, not a font CDN.
+        </li>
+        <li>
+          A reverse proxy, CDN or hosting provider in front of this instance (for example
+          Cloudflare) may collect request metadata such as IP address, user agent and full URL under
+          its own policy. That collection is controlled by the operator, not by Beacon.
+        </li>
+        <li>The operator may keep standard server access logs; ask them for retention details.</li>
+      </ul>
       <h3>Tor mode</h3>
       <p>
         When Tor is on, onion search and `.onion` browsing go through the configured SOCKS5h proxy.
-        Exit behaviour follows Tor; the Beacon process still sees the query so it can search and
-        render results.
+        Tor hides the destination from your local network; it does not hide the query from this
+        Beacon server, which still receives it so it can search and render results.
       </p>
       <h3>Operator note</h3>
       <p>
@@ -3089,6 +3102,11 @@ function SourcesSection({
         Every source Beacon can actually use right now, derived live from its configuration —
         nothing here is hard-coded.
       </p>
+      <p className="notice">
+        SafeSearch is on by default. While enabled, DuckDuckGo, Brave, SearXNG and Mojeek are asked
+        to filter adult results; providers without a SafeSearch parameter are unaffected. Admins
+        can turn it off below.
+      </p>
       {!canAdmin && providers?.some((p) => p.testable) && (
         <p className="notice">
           Connection tests are locked on this instance. Add the admin token under Settings → General
@@ -3112,7 +3130,13 @@ function SourcesSection({
           );
         })}
       </div>
-      {!providers && <p className="notice">Loading…</p>}
+      {!providers && (
+        <p className="notice">
+          {canAdmin
+            ? 'Loading…'
+            : 'The source inventory is not public on this instance. Add the admin token under Settings → General to see it.'}
+        </p>
+      )}
       {providers &&
         PROVIDER_GROUPS.map((group) => {
           const items = providers.filter((p) => p.group === group);
@@ -3345,6 +3369,12 @@ function AdvancedSection({
       <p className="notice">
         Developer-level configuration. Defaults are sensible — change these only if you know why.
       </p>
+      {serverSettings.length === 0 && (
+        <p className="notice">
+          Server settings are unavailable without this instance&apos;s admin token (Settings →
+          General).
+        </p>
+      )}
 
       <details className="settings__group">
         <summary>Ranking</summary>

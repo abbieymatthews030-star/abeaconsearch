@@ -8,7 +8,10 @@ export interface Config {
   webDir: string;
   logLevel: string;
   logPretty: boolean;
-  corsOrigin: string | boolean;
+  /** Exact browser origins allowed to call the API cross-origin. Empty = same-origin only. */
+  corsOrigin: string[];
+  /** Serve /api/settings, /api/providers and /api/diagnostics without the admin token. */
+  publicDiagnostics: boolean;
   persistDebounceMs: number;
   crawlUserAgent: string;
   crawlMaxPages: number;
@@ -103,6 +106,12 @@ export interface AnswerConfig {
    * BEACON_KEYLESS_WEB_SEARCH=0 to disable.
    */
   keylessWebSearch: boolean;
+  /**
+   * Request strict SafeSearch from providers that support it (DuckDuckGo,
+   * Brave, SearXNG, Mojeek). On by default; set BEACON_SAFE_SEARCH=0 to send
+   * "off" instead. Providers without a SafeSearch parameter ignore it.
+   */
+  safeSearch: boolean;
 }
 
 export interface PlateConfig {
@@ -211,7 +220,11 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     webDir: path.resolve(cwd, readString('BEACON_WEB_DIR', 'web/dist')),
     logLevel: readString('BEACON_LOG_LEVEL', nodeEnv === 'test' ? 'silent' : 'info'),
     logPretty: readBool('BEACON_LOG_PRETTY', nodeEnv === 'development'),
-    corsOrigin: readString('BEACON_CORS_ORIGIN', '') || true,
+    corsOrigin: readString('BEACON_CORS_ORIGIN', '')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+    publicDiagnostics: readBool('BEACON_PUBLIC_DIAGNOSTICS', false),
     persistDebounceMs: readInt('BEACON_PERSIST_DEBOUNCE_MS', 750),
     crawlUserAgent: readString('BEACON_CRAWL_USER_AGENT', DEFAULT_USER_AGENT),
     crawlMaxPages: readInt('BEACON_CRAWL_MAX_PAGES', 50),
@@ -267,6 +280,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
         'BEACON_KEYLESS_WEB_SEARCH',
         (process.env.NODE_ENV ?? 'development') !== 'test',
       ),
+      safeSearch: readBool('BEACON_SAFE_SEARCH', true),
     },
     lookups: {
       enabled: readBool('BEACON_LOOKUPS_ENABLED', true),
