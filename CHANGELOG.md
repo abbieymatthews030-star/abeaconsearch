@@ -98,6 +98,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Settings health with locked diagnostics:** the health panel reported the
+  Search API as "Unreachable" for visitors without an admin token because it
+  only read the gated `/api/diagnostics`. It now falls back to the public
+  `/api/health` probe, so the API still shows healthy while server settings and
+  the source inventory stay locked.
 - **Trust / reuse polish (50 items):** plate headlines no longer claim “all checks
   passed” when DVLA/MOT were skipped; theft/finance guidance moved to `notices`;
   `checkedAt` is wall-clock with optional `referenceDate`; unsupported answer

@@ -3645,11 +3645,14 @@ function HealthPanel({
     return { label: 'Local index', status: 'connected', detail: 'Ready' };
   })();
 
+  // /api/diagnostics is admin-gated, so a visitor without a token still sees a
+  // healthy API via the public /api/health probe.
+  const apiOnline = Boolean(diagnostics || health);
   const rows: Array<{ label: string; status: ProviderStatus['status']; detail: string }> = [
     {
       label: 'Search API',
-      status: diagnostics ? 'connected' : 'error',
-      detail: diagnostics ? 'Healthy' : 'Unreachable',
+      status: apiOnline ? 'connected' : 'error',
+      detail: apiOnline ? 'Healthy' : 'Unreachable',
     },
     localIndexRow,
   ];

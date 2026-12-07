@@ -96,6 +96,20 @@ test('deep links get page metadata, client navigation updates the URL, and unkno
   expect((await api.json()).error).toBe('not_found');
 });
 
+test('settings health falls back to the public probe when admin diagnostics are locked', async ({
+  page,
+}) => {
+  for (const path of ['/api/diagnostics', '/api/settings', '/api/providers']) {
+    await page.route(`**${path}`, (route) =>
+      route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"unauthorized"}' }),
+    );
+  }
+  await page.goto('/settings');
+  const searchApi = page.getByRole('listitem').filter({ hasText: 'Search API' });
+  await expect(searchApi).toContainText('Healthy');
+  await expect(searchApi).not.toContainText('Unreachable');
+});
+
 test('a slow earlier search never overwrites a newer one', async ({ page }) => {
   await page.route('**/api/query*', async (route) => {
     const q = new URL(route.request().url()).searchParams.get('q') ?? '';
