@@ -20,7 +20,7 @@ const READY_INTERVAL_MS = 200;
  * container that is already running. The Durable Object compares it with the
  * value stored in its own storage and restarts the container when they differ.
  */
-const CONTAINER_REVISION = '2026-12-07.3';
+const CONTAINER_REVISION = '2026-12-07.4';
 
 /** Secrets and runtime settings copied from the Worker into the container. */
 const PASSTHROUGH = [
@@ -69,6 +69,19 @@ export class BeaconContainer extends DurableObject {
   }
 
   async fetch(request) {
+    // A warm Durable Object would otherwise keep serving the previous image
+    // until Cloudflare evicts it, so re-check the revision on every request.
+    const container = this.ctx.container;
+    if (container) {
+      const applied = await this.ctx.storage.get('containerRevision');
+      if (applied !== CONTAINER_REVISION) {
+        if (container.running) {
+          await container.destroy(`container revision changed to ${CONTAINER_REVISION}`);
+        }
+        await this.ctx.storage.put('containerRevision', CONTAINER_REVISION);
+      }
+    }
+
     this.starting ??= this.startAndWaitForPort().finally(() => {
       this.starting = undefined;
     });
