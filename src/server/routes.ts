@@ -383,7 +383,12 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       const timeout = AbortSignal.timeout(config.images.timeoutMs);
       try {
         const upstream = await fetch(target, {
-          headers: { accept: 'image/*', 'user-agent': DEFAULT_USER_AGENT },
+          // Openverse's thumbnail route answers 406 to `Accept: image/*`; send a
+          // browser-like list that includes `*/*` so both providers serve bytes.
+          headers: {
+            accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5',
+            'user-agent': DEFAULT_USER_AGENT,
+          },
           redirect: 'follow',
           signal: AbortSignal.any([controller.signal, timeout]),
         });

@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance, InjectOptions } from 'fastify';
-import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../core/config.js';
 import { createLogger } from '../core/logger.js';
 import { PersistentEngine } from '../core/store.js';
@@ -42,6 +42,7 @@ describe('HTTP API', () => {
 
   afterEach(async () => {
     await app.close();
+    vi.restoreAllMocks();
     delete process.env.BEACON_ADMIN_TOKEN;
     await rm(dir, { recursive: true, force: true });
   });
@@ -96,6 +97,28 @@ describe('HTTP API', () => {
 
     const health = await app.inject({ method: 'GET', url: '/api/health' });
     expect(health.json().images).toEqual({ enabled: true });
+  });
+
+  it('proxies allowlisted thumbnails with an Accept header both providers serve', async () => {
+    const target = 'https://api.openverse.org/v1/images/abc/thumb/';
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const upstream = new Response(png, {
+      status: 200,
+      headers: { 'content-type': 'image/png', 'content-length': String(png.byteLength) },
+    });
+    Object.defineProperty(upstream, 'url', { value: target });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(upstream);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/images/proxy?url=${encodeURIComponent(target)}`,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('image/png');
+    expect(res.headers['cache-control']).toBe('public, max-age=86400, immutable');
+    const accept = fetchSpy.mock.calls[0]?.[1]?.headers as Record<string, string> | undefined;
+    // Openverse returns 406 to a bare `image/*`; the wildcard keeps it happy.
+    expect(accept?.accept).toContain('*/*');
   });
 
   it('hides image search when the instance disables it', async () => {
