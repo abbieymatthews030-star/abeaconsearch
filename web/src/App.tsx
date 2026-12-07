@@ -555,7 +555,6 @@ export function App(): JSX.Element {
     selectTab('search');
   };
 
-  const connectedSources = countConnectedSources(health);
   const densityRaw = String(clientSettings.values.interfaceDensity ?? 'comfortable');
   const density =
     densityRaw === 'compact' || densityRaw === 'spacious' ? densityRaw : 'comfortable';
@@ -759,13 +758,6 @@ export function App(): JSX.Element {
       </main>
 
       <footer className="app__footer">
-        {health ? (
-          <span>
-            {connectedSources} source{connectedSources === 1 ? '' : 's'} connected
-          </span>
-        ) : (
-          <span>Index status unavailable</span>
-        )}
         <nav className="app__footer-nav" aria-label="Footer">
           <button type="button" className="linkish" onClick={() => selectTab('about')}>
             About
@@ -3908,6 +3900,8 @@ function HealthPanel({
     }
   }
 
+  const sourceCount = countConnectedSources(health);
+
   return (
     <section className="health">
       <div className="health__head">
@@ -3930,13 +3924,18 @@ function HealthPanel({
           </li>
         ))}
       </ul>
-      {diagnostics && (
-        <p className="health__foot">
-          Uptime {Math.round(diagnostics.uptimeSeconds / 60)}m · checked{' '}
-          {relativeTime(diagnostics.checkedAt, region)}
-          {health ? ` · ${health.documents.toLocaleString()} documents` : ''}
-        </p>
-      )}
+      <p className="health__foot">
+        {health
+          ? `${sourceCount} source${sourceCount === 1 ? '' : 's'} connected`
+          : 'Source status unavailable'}
+        {diagnostics && (
+          <>
+            {' · '}Uptime {Math.round(diagnostics.uptimeSeconds / 60)}m · checked{' '}
+            {relativeTime(diagnostics.checkedAt, region)}
+          </>
+        )}
+        {health ? ` · ${health.documents.toLocaleString()} documents` : ''}
+      </p>
     </section>
   );
 }

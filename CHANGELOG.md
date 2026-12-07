@@ -48,6 +48,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **System health moved into Settings:** the source-count / index-status line
+  no longer sits in the site footer on the home page; Settings → System health
+  now carries the connected-source count alongside the per-service rows.
 - **Container restarts on deploy:** `cf/worker.js` now bumps
   `CONTAINER_REVISION` with app releases so the Durable Object replaces an
   already-running container from the new image instead of serving the previous

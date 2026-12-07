@@ -110,6 +110,15 @@ test('settings health falls back to the public probe when admin diagnostics are 
   await expect(searchApi).not.toContainText('Unreachable');
 });
 
+test('system health lives in Settings instead of the home footer', async ({ page }) => {
+  await page.goto('/search');
+  await expect(page.getByRole('contentinfo')).not.toContainText(/connected|index status/i);
+
+  await page.getByRole('navigation', { name: 'Site' }).getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'System health' })).toBeVisible();
+  await expect(page.locator('.health__foot')).toContainText(/\d+ sources? connected/);
+});
+
 test('the Images tab renders proxied thumbnails and credits the source', async ({ page }) => {
   await page.route('**/api/images?*', (route) =>
     fulfillJson(route, {
