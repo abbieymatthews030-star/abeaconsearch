@@ -12,6 +12,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   dark), text size, content width, spacious density, reduce motion, and
   toggles for snippets, result meta, tags, and search suggestions. Choices
   stay in `localStorage` until changed or restored.
+- **Images tab:** keyless image search from Wikimedia Commons and Openverse
+  (`GET /api/images`) with a thumbnail grid, source pages and license/creator
+  credits. Thumbnails load through an allowlisted same-origin proxy
+  (`GET /api/images/proxy`) so the CSP stays `img-src 'self'` and visitors'
+  browsers never contact the image hosts. `BEACON_IMAGE_SEARCH=0` removes the
+  tab and both endpoints.
 - **SafeSearch:** on by default (`BEACON_SAFE_SEARCH`), sent to every provider
   that supports it (DuckDuckGo `kp`, Brave `safesearch`, SearXNG `safesearch`,
   Mojeek `safe`). Exposed as a runtime setting and described in Settings →

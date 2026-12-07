@@ -13,6 +13,8 @@ const TOUCHED = [
   'BEACON_MOJEEK_API_KEY',
   'MOJEEK_API_KEY',
   'BEACON_SAFE_SEARCH',
+  'BEACON_IMAGE_SEARCH',
+  'BEACON_IMAGE_SEARCH_TIMEOUT_MS',
 ];
 
 describe('loadConfig', () => {
@@ -41,6 +43,8 @@ describe('loadConfig', () => {
     expect(config.site.url).toBe('');
     expect(config.answer.safeSearch).toBe(true);
     expect(config.answer.searchBudgetMs).toBe(6_000);
+    expect(config.images.enabled).toBe(true);
+    expect(config.images.timeoutMs).toBe(8_000);
   });
 
   it('reads public site identity from the environment', () => {

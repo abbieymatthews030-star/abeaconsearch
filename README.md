@@ -7,6 +7,7 @@ single JSON file. Runs anywhere Node.js 20+ runs, or as a Docker container.
 - **Full-text search** with prefix + fuzzy matching, title/tag boosting, tag facets and highlighted snippets (powered by [MiniSearch](https://github.com/lucaong/minisearch)).
 - **Live multi-source search** — every query fans out across keyed backends (Brave / Tavily / SearXNG / Mojeek) and free keyless ones: DuckDuckGo, Wikipedia, plus scholarly / archive sources (OpenAlex, Semantic Scholar, Crossref, arXiv, Europe PMC, Wikidata, Internet Archive, Open Library, DOAJ, Library of Congress, Project Gutenberg). A shared search budget keeps slow providers from blocking results.
 - **IP address lookup** — type an IPv4 or IPv6 address into the search box for reverse DNS and RDAP network allocation details, including ranges, CIDR blocks, organization, and registration dates.
+- **Images tab** — search openly licensed media from Wikimedia Commons and Openverse with no API key. Thumbnails are proxied by this server so browsers never contact the image hosts directly.
 - **Answer weave** — question-like queries get a short written answer from retrieved sources (index + live web), with citations, trust tiers, and a confidence banner. When sources are thin or missing, an LLM knowledge fallback still answers (marked unverified). Only bestiality and sexual/physical violence against women are denied.
 - **UK number plate checker** with automatic backend checks — format, age identifier, DVLA region, and (with free API keys) DVLA tax/MOT status and DVSA MOT history.
 - **MCP server** (`beacon-mcp`, built on [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk)) exposing the plate checker and the index as tools for Claude & other MCP clients.
@@ -189,6 +190,8 @@ available as `beacon`.
 | `POST`   | `/api/index/clear`    | Remove all documents                                 |
 | `GET`    | `/api/plate/:reg`     | Check a number plate (`?vehicle=&mot=&index=`)       |
 | `POST`   | `/api/plate/check`    | `{ "plate", "vehicle?", "mot?", "index?" }`          |
+| `GET`    | `/api/images`         | Image search (`?q=&limit=&offset=`)                  |
+| `GET`    | `/api/images/proxy`   | Proxy an allowlisted thumbnail (`?url=`)             |
 
 ### Search response
 
@@ -242,6 +245,27 @@ curl 'http://localhost:7700/api/plate/AB12CDE?vehicle=false&mot=false'
 
 Set `BEACON_PLATE_INDEX_RESULTS=true` (or pass `index=true`) to save every check
 into the search index as a `plate-check` document — so past checks are searchable.
+
+---
+
+## Images
+
+`GET /api/images?q=…` fans out to two keyless image sources — Wikimedia Commons
+and [Openverse](https://openverse.org) — and merges their hits by rank. Every
+result carries a title, a link to the source page, a thumbnail, the provider,
+and the license/creator when the provider reports one.
+
+```bash
+curl 'http://localhost:7700/api/images?q=beacon&limit=24'
+```
+
+The web UI renders the grid in the **Images** tab. Thumbnails are fetched by the
+server and proxied through `GET /api/images/proxy?url=…`: only `https` URLs on
+`thumb.wikimedia.org`, `upload.wikimedia.org` and `api.openverse.org` are
+allowed, SVG is refused, and responses are capped at 8 MiB. Visitors' browsers
+therefore never contact the image hosts.
+
+Set `BEACON_IMAGE_SEARCH=0` to remove the tab and disable both endpoints.
 
 ---
 
@@ -309,6 +333,8 @@ See [`.env.example`](.env.example) for the full list. Common ones:
 | `BEACON_TOR_ENABLED`     | `true`                     | Tor-mode search + onion browse   |
 | `BEACON_TOR_SOCKS`       | `socks5h://127.0.0.1:9050` | Tor SOCKS5h endpoint             |
 | `BEACON_TOR_TIMEOUT_MS`  | `45000`                    | Tor fetch timeout                |
+| `BEACON_IMAGE_SEARCH`    | `true`                     | Images tab + `/api/images`       |
+| `BEACON_IMAGE_SEARCH_TIMEOUT_MS` | `8000`             | Per-provider image timeout       |
 
 The container image starts a local Tor SOCKS proxy when Tor mode is enabled.
 Tor may take time to connect after a cold start; the UI reports connection failures.
@@ -339,6 +365,7 @@ rebuilt, which keeps the on-disk format stable across dependency upgrades.
 ```
 src/core/        search engine, persistence, crawler, robots, config  (no HTTP)
 src/core/plate/  number plate format/age/region logic + DVLA/DVSA providers
+src/core/images/ keyless image search (Wikimedia Commons + Openverse)
 src/server/      Fastify app, routes, entrypoint
 src/cli/         `beacon` command
 src/mcp/         `beacon-mcp` Model Context Protocol server

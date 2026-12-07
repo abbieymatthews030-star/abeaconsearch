@@ -110,6 +110,51 @@ test('settings health falls back to the public probe when admin diagnostics are 
   await expect(searchApi).not.toContainText('Unreachable');
 });
 
+test('the Images tab renders proxied thumbnails and credits the source', async ({ page }) => {
+  await page.route('**/api/images?*', (route) =>
+    fulfillJson(route, {
+      query: 'beacon',
+      limit: 30,
+      offset: 0,
+      total: 1,
+      tookMs: 12,
+      hits: [
+        {
+          id: 'wikimedia:1',
+          title: 'Beacon at dusk',
+          pageUrl: 'https://commons.wikimedia.org/wiki/File:Beacon.jpg',
+          thumbnail: 'https://thumb.wikimedia.org/b.jpg',
+          provider: 'wikimedia',
+          width: 640,
+          height: 480,
+          license: 'CC BY-SA 4.0',
+        },
+      ],
+      providers: [
+        { id: 'wikimedia', label: 'Wikimedia Commons', status: 'ok', count: 1, tookMs: 10 },
+        { id: 'openverse', label: 'Openverse', status: 'ok', count: 0, tookMs: 9 },
+      ],
+    }),
+  );
+  const pixel = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  await page.route('**/api/images/proxy?*', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/png', body: pixel }),
+  );
+
+  await page.goto('/images');
+  await expect(page).toHaveTitle('Images · Beacon Search');
+  await page.getByLabel('Search images').fill('beacon');
+  await page.locator('.images__form').getByRole('button', { name: 'Search' }).click();
+
+  const item = page.getByRole('listitem').filter({ hasText: 'Beacon at dusk' });
+  await expect(item).toBeVisible();
+  await expect(item.locator('img')).toHaveAttribute('src', /\/api\/images\/proxy\?url=/);
+  await expect(item).toContainText('Wikimedia Commons · CC BY-SA 4.0');
+});
+
 test('a slow earlier search never overwrites a newer one', async ({ page }) => {
   await page.route('**/api/query*', async (route) => {
     const q = new URL(route.request().url()).searchParams.get('q') ?? '';

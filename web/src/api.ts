@@ -39,6 +39,11 @@ import type {
 import type { DomainLookup } from '@core/lookups/domain';
 import type { IpLookup } from '@core/lookups/ip';
 import type { ProviderStatus } from '@core/providers';
+import type {
+  ImageHit,
+  ImageProviderStatus,
+  ImageSearchResponse,
+} from '@core/images/search';
 
 export type {
   AnswerCandidate,
@@ -56,6 +61,9 @@ export type {
   InvestigationOptions,
   IpLookup,
   IpPrimary,
+  ImageHit,
+  ImageProviderStatus,
+  ImageSearchResponse,
   PlateCheck,
   PlatePrimary,
   PrimaryResult,
@@ -112,6 +120,7 @@ export interface HealthResponse {
   plateChecks: { vehicleData: boolean; motHistory: boolean };
   answer: { enabled: boolean; autoAnswer: boolean; webSearch: string | null; llm: string[] };
   lookups: { enabled: boolean };
+  images?: { enabled: boolean };
   tor?: { enabled: boolean; socksUrl?: string };
   site?: { name: string; url: string };
 }
@@ -329,6 +338,10 @@ export const api = {
     const qs = new URLSearchParams({ q });
     if (limit !== undefined) qs.set('limit', String(limit));
     return request<SuggestResponse>(`/api/suggest?${qs.toString()}`, { signal });
+  },
+  images(q: string, limit: number, signal?: AbortSignal): Promise<ImageSearchResponse> {
+    const qs = new URLSearchParams({ q, limit: String(limit) });
+    return request<ImageSearchResponse>(`/api/images?${qs.toString()}`, { signal }, 30_000);
   },
   stats(): Promise<IndexStats> {
     return request<IndexStats>('/api/stats');

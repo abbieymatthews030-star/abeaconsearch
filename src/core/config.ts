@@ -24,6 +24,7 @@ export interface Config {
   site: SiteConfig;
   plate: PlateConfig;
   answer: AnswerConfig;
+  images: ImageConfig;
   lookups: LookupsConfig;
   rateLimit: RateLimitConfig;
   tor: TorConfig;
@@ -60,6 +61,13 @@ export interface LookupsConfig {
   /** Master switch for the universal box's domain/IP lookups (DNS + RDAP). */
   enabled: boolean;
   /** Per-request timeout for the DNS / RDAP calls (ms). */
+  timeoutMs: number;
+}
+
+export interface ImageConfig {
+  /** Master switch for the Images tab and `GET /api/images`. */
+  enabled: boolean;
+  /** Per-request timeout for each image provider (ms). */
   timeoutMs: number;
 }
 
@@ -175,11 +183,12 @@ function readOptional(name: string): string | undefined {
 }
 
 export interface ConfigOverrides extends Partial<
-  Omit<Config, 'site' | 'plate' | 'answer' | 'lookups' | 'rateLimit' | 'tor'>
+  Omit<Config, 'site' | 'plate' | 'answer' | 'images' | 'lookups' | 'rateLimit' | 'tor'>
 > {
   site?: Partial<SiteConfig>;
   plate?: Partial<PlateConfig>;
   answer?: Partial<AnswerConfig>;
+  images?: Partial<ImageConfig>;
   lookups?: Partial<LookupsConfig>;
   rateLimit?: Partial<RateLimitConfig>;
   tor?: Partial<TorConfig>;
@@ -282,6 +291,10 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
       ),
       safeSearch: readBool('BEACON_SAFE_SEARCH', true),
     },
+    images: {
+      enabled: readBool('BEACON_IMAGE_SEARCH', true),
+      timeoutMs: readInt('BEACON_IMAGE_SEARCH_TIMEOUT_MS', DEFAULT_LOOKUP_TIMEOUT_MS),
+    },
     lookups: {
       enabled: readBool('BEACON_LOOKUPS_ENABLED', true),
       timeoutMs: readInt('BEACON_LOOKUPS_TIMEOUT_MS', DEFAULT_LOOKUP_TIMEOUT_MS),
@@ -314,6 +327,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     site: { ...base.site, ...overrides.site },
     plate: { ...base.plate, ...overrides.plate },
     answer: { ...base.answer, ...overrides.answer },
+    images: { ...base.images, ...overrides.images },
     lookups: { ...base.lookups, ...overrides.lookups },
     rateLimit: { ...base.rateLimit, ...overrides.rateLimit },
     tor: { ...base.tor, ...overrides.tor },

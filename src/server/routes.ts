@@ -2,7 +2,9 @@ import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { AnswerBusyError, type AnswerService } from '../core/answer/index.js';
 import type { Config } from '../core/config.js';
+import { DEFAULT_USER_AGENT } from '../core/config.js';
 import { crawl } from '../core/crawler.js';
+import { isAllowedThumbnailUrl, normalizeThumbnailUrl, searchImages } from '../core/images/search.js';
 import { CalculationError, evaluateExpression } from '../core/lookups/calculator.js';
 import { lookupDomain } from '../core/lookups/domain.js';
 import { lookupIp } from '../core/lookups/ip.js';
@@ -83,6 +85,7 @@ export function healthPayload(
         }
       : { enabled: false as const, autoAnswer: false, webSearch: null, llm: [] as string[] },
     lookups: { enabled: ctx.config.lookups.enabled },
+    images: { enabled: ctx.config.images.enabled },
     tor: {
       enabled: ctx.config.tor.enabled,
       ...(ctx.config.publicDiagnostics ? { socksUrl: ctx.config.tor.socksUrl } : {}),
@@ -320,6 +323,103 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
     app.get('/search', async (request) => {
       const query = searchQuerySchema.parse(request.query);
       return engine.search(query);
+    });
+
+    // --- Images ---------------------------------------------------------------
+    // Keyless fan-out to Wikimedia Commons + Openverse. Thumbnails are proxied
+    // below so the browser never talks to the image hosts directly.
+    const imageQuerySchema = z.object({
+      q: z.string().trim().min(1).max(256),
+      limit: z.coerce.number().int().min(1).max(60).default(24),
+      offset: z.coerce.number().int().min(0).max(1_000).default(0),
+    });
+
+    app.get('/images', async (request, reply) => {
+      const query = imageQuerySchema.parse(request.query);
+      if (!config.images.enabled) {
+        return reply.code(503).send({
+          error: 'image_search_disabled',
+          message: 'Image search is disabled on this instance.',
+        });
+      }
+      const startedAt = performance.now();
+      const controller = new AbortController();
+      const onClose = () => controller.abort();
+      request.raw.on('close', onClose);
+      try {
+        const result = await searchImages(query.q, {
+          limit: query.limit,
+          offset: query.offset,
+          timeoutMs: config.images.timeoutMs,
+          safeSearch: config.answer.safeSearch,
+          signal: controller.signal,
+        });
+        const ms = roundMs(startedAt);
+        reply.header('server-timing', `images;dur=${ms}`);
+        return { ...result, tookMs: ms };
+      } finally {
+        request.raw.off('close', onClose);
+      }
+    });
+
+    const IMAGE_PROXY_MAX_BYTES = 8 * 1024 * 1024;
+    const imageProxySchema = z.object({ url: z.string().min(1).max(2_048) });
+
+    app.get('/images/proxy', async (request, reply) => {
+      const { url: rawUrl } = imageProxySchema.parse(request.query);
+      if (!config.images.enabled) {
+        return reply.code(503).send({ error: 'image_search_disabled' });
+      }
+      const target = normalizeThumbnailUrl(rawUrl);
+      if (!target) {
+        return reply.code(400).send({
+          error: 'image_host_not_allowed',
+          message: 'Only allowlisted image hosts can be proxied.',
+        });
+      }
+      const controller = new AbortController();
+      const onClose = () => controller.abort();
+      request.raw.on('close', onClose);
+      const timeout = AbortSignal.timeout(config.images.timeoutMs);
+      try {
+        const upstream = await fetch(target, {
+          headers: { accept: 'image/*', 'user-agent': DEFAULT_USER_AGENT },
+          redirect: 'follow',
+          signal: AbortSignal.any([controller.signal, timeout]),
+        });
+        if (!upstream.ok) {
+          return reply.code(502).send({ error: 'image_upstream_error', status: upstream.status });
+        }
+        if (!isAllowedThumbnailUrl(upstream.url)) {
+          return reply.code(502).send({ error: 'image_redirect_not_allowed' });
+        }
+        const contentType = (upstream.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+        if (!contentType.startsWith('image/') || contentType === 'image/svg+xml') {
+          return reply.code(415).send({ error: 'image_type_not_supported' });
+        }
+        const declaredLength = Number(upstream.headers.get('content-length'));
+        if (Number.isFinite(declaredLength) && declaredLength > IMAGE_PROXY_MAX_BYTES) {
+          return reply.code(413).send({ error: 'image_too_large' });
+        }
+        const body = Buffer.from(await upstream.arrayBuffer());
+        if (body.byteLength > IMAGE_PROXY_MAX_BYTES) {
+          return reply.code(413).send({ error: 'image_too_large' });
+        }
+        return reply
+          .header('content-type', contentType)
+          .header('cache-control', 'public, max-age=86400, immutable')
+          .send(body);
+      } catch (error) {
+        if (controller.signal.aborted || timeout.aborted) {
+          return reply.code(504).send({ error: 'image_timeout' });
+        }
+        return reply.code(502).send({
+          error: 'image_upstream_error',
+          message: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        request.raw.off('close', onClose);
+      }
     });
 
     const webModeSchema = z

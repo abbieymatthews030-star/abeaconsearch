@@ -80,6 +80,48 @@ describe('HTTP API', () => {
     expect(alt.statusCode).toBe(200);
   });
 
+  it('denies proxying images from hosts outside the allowlist', async () => {
+    const evil = await app.inject({
+      method: 'GET',
+      url: `/api/images/proxy?url=${encodeURIComponent('https://evil.example/a.jpg')}`,
+    });
+    expect(evil.statusCode).toBe(400);
+    expect(evil.json()).toEqual(expect.objectContaining({ error: 'image_host_not_allowed' }));
+
+    const plain = await app.inject({
+      method: 'GET',
+      url: `/api/images/proxy?url=${encodeURIComponent('http://thumb.wikimedia.org/a.jpg')}`,
+    });
+    expect(plain.statusCode).toBe(400);
+
+    const health = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(health.json().images).toEqual({ enabled: true });
+  });
+
+  it('hides image search when the instance disables it', async () => {
+    const config = loadConfig({
+      dataDir: dir,
+      indexFile: path.join(dir, 'images-off.json'),
+      webDir: path.join(dir, 'nonexistent-web'),
+      logLevel: 'silent',
+      persistDebounceMs: 0,
+      images: { enabled: false },
+    });
+    const disabled = await buildApp({ config, logger: createLogger(config) });
+    try {
+      const search = await disabled.inject({ method: 'GET', url: '/api/images?q=beacon' });
+      expect(search.statusCode).toBe(503);
+      expect(search.json().error).toBe('image_search_disabled');
+      const proxy = await disabled.inject({
+        method: 'GET',
+        url: `/api/images/proxy?url=${encodeURIComponent('https://thumb.wikimedia.org/a.jpg')}`,
+      });
+      expect(proxy.statusCode).toBe(503);
+    } finally {
+      await disabled.close();
+    }
+  });
+
   it('serves deployment diagnostics anonymously only when explicitly opted in', async () => {
     const config = loadConfig({
       dataDir: dir,

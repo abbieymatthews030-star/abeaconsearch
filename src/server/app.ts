@@ -58,6 +58,13 @@ const SPA_PAGES: Record<string, SpaPage> = {
     robots: 'noindex,follow',
     canonicalPath: '/history',
   },
+  '/images': {
+    title: 'Images · {site}',
+    description:
+      'Search openly licensed images from Wikimedia Commons and Openverse. No account or API key required.',
+    robots: 'index,follow',
+    canonicalPath: '/images',
+  },
   '/about': {
     title: 'About {site}',
     description:

@@ -13,6 +13,7 @@ import {
   type DomainPrimary,
   type EntityMatchType,
   type HealthResponse,
+  type ImageSearchResponse,
   type IpPrimary,
   type InvestigationOptions,
   type PlateCheck,
@@ -37,7 +38,7 @@ import {
 } from './settings-registry';
 import { buildSearchSuggestions, type SearchSuggestion } from './search-suggestions';
 
-type Tab = 'search' | 'history' | 'about' | 'privacy' | 'settings';
+type Tab = 'search' | 'images' | 'history' | 'about' | 'privacy' | 'settings';
 
 const DEFAULT_PAGE_SIZE = 10;
 const SITE_REPO = 'https://github.com/abbieymatthews030-star/abeaconsearch';
@@ -345,10 +346,11 @@ function countConnectedSources(health: HealthResponse | null): number {
   return n;
 }
 
-const TAB_IDS: Tab[] = ['search', 'history', 'about', 'privacy', 'settings'];
+const TAB_IDS: Tab[] = ['search', 'images', 'history', 'about', 'privacy', 'settings'];
 
 const TAB_PATHS: Record<Tab, string> = {
   search: '/search',
+  images: '/images',
   history: '/history',
   about: '/about',
   privacy: '/privacy',
@@ -361,6 +363,12 @@ const TAB_META: Record<Tab, { title: string; description: string; robots: string
     description:
       'Search the live web across 13 keyless sources at once and get cited answers. No account required.',
     robots: 'noindex,follow',
+  },
+  images: {
+    title: 'Images · {site}',
+    description:
+      'Search openly licensed images from Wikimedia Commons and Openverse. No account or API key required.',
+    robots: 'index,follow',
   },
   history: {
     title: 'Search history · {site}',
@@ -459,6 +467,7 @@ export function App(): JSX.Element {
   const [tab, setTab] = useState<Tab>(() => tabFromLocation());
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [input, setInput] = useState(() => initialQueryFromUrl());
+  const [imagesQuery, setImagesQuery] = useState(() => initialQueryFromUrl());
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const recentSearchQueries = useMemo(() => history.map((entry) => entry.query), [history]);
   const [torMode, setTorMode] = useState(false);
@@ -495,6 +504,9 @@ export function App(): JSX.Element {
   const retentionDays = clientSettings.values.historyRetentionDays;
   const saveSearchHistory = clientSettings.values.saveSearchHistory !== false;
   const region = clientSettings.values.region;
+  // Until /api/health answers, keep the tab visible; only hide it when the
+  // instance explicitly reports image search as disabled.
+  const imagesEnabled = health?.images?.enabled !== false;
 
   useEffect(() => {
     setHistory((prev) => {
@@ -665,12 +677,15 @@ export function App(): JSX.Element {
             {(
               [
                 ['search', 'Search'],
+                ['images', 'Images'],
                 ['history', 'History'],
                 ['about', 'About'],
                 ['privacy', 'Privacy'],
                 ['settings', 'Settings'],
               ] as Array<[Tab, string]>
-            ).map(([id, label]) => (
+            )
+              .filter(([id]) => id !== 'images' || imagesEnabled)
+              .map(([id, label]) => (
               <button
                 key={id}
                 type="button"
@@ -712,6 +727,14 @@ export function App(): JSX.Element {
             pendingQuery={pendingQuery}
             onPendingConsumed={() => setPendingQuery(null)}
             siteName={siteName}
+          />
+        )}
+        {tab === 'images' && (
+          <ImagesView
+            enabled={imagesEnabled}
+            query={imagesQuery}
+            onQuery={setImagesQuery}
+            region={region}
           />
         )}
         {tab === 'history' && (
@@ -1730,6 +1753,197 @@ function HistoryView({
           <Beacon size={120} />
           <strong>No history yet</strong>
           <span>Queries you run will show up here.</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ImagesView({
+  enabled,
+  query,
+  onQuery,
+  region,
+}: {
+  enabled: boolean;
+  query: string;
+  onQuery: (query: string) => void;
+  region: unknown;
+}): JSX.Element {
+  const [input, setInput] = useState(query);
+  const [data, setData] = useState<ImageSearchResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const requestRef = useRef(0);
+  const lastRequested = useRef<string | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  const run = useCallback(
+    (raw: string) => {
+      const q = raw.trim();
+      onQuery(q);
+      lastRequested.current = q;
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(
+          { tab: 'images' },
+          '',
+          q ? `/images?q=${encodeURIComponent(q)}` : '/images',
+        );
+      }
+      controllerRef.current?.abort();
+      const id = requestRef.current + 1;
+      requestRef.current = id;
+      setError(null);
+      if (!q) {
+        setData(null);
+        setLoading(false);
+        return;
+      }
+      const controller = new AbortController();
+      controllerRef.current = controller;
+      setLoading(true);
+      api
+        .images(q, 30, controller.signal)
+        .then((res) => {
+          if (requestRef.current === id) setData(res);
+        })
+        .catch((err: unknown) => {
+          if (requestRef.current !== id || controller.signal.aborted) return;
+          setError(err instanceof Error ? err.message : 'Image search failed');
+        })
+        .finally(() => {
+          if (requestRef.current === id) setLoading(false);
+        });
+    },
+    [onQuery],
+  );
+
+  useEffect(() => {
+    setInput(query);
+  }, [query]);
+
+  // Run a deep-linked / preserved query once; a submit already marks it as
+  // requested, so the prop update cannot fire a duplicate fetch.
+  useEffect(() => {
+    if (!enabled || !query) return;
+    if (data?.query === query || lastRequested.current === query) return;
+    run(query);
+  }, [enabled, query, data?.query, run]);
+
+  useEffect(() => () => controllerRef.current?.abort(), []);
+
+  if (!enabled) {
+    return (
+      <section className="images">
+        <p className="notice" role="status">
+          Image search is disabled on this instance.
+        </p>
+      </section>
+    );
+  }
+
+  const failedProviders =
+    data?.providers.filter((provider) => provider.status !== 'ok') ?? [];
+  const providerNote = failedProviders
+    .map(
+      (provider) =>
+        `${provider.label} ${provider.status === 'rate_limited' ? 'rate-limited' : 'unavailable'}`,
+    )
+    .join(', ');
+
+  return (
+    <section className="images">
+      <form
+        className="images__form"
+        role="search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          run(input);
+        }}
+      >
+        <label className="visually-hidden" htmlFor="images-query">
+          Search images
+        </label>
+        <input
+          id="images-query"
+          type="search"
+          value={input}
+          placeholder="Search images…"
+          autoComplete="off"
+          onChange={(event) => setInput(event.target.value)}
+        />
+        <button type="submit" className="btn" disabled={!input.trim() || loading}>
+          {loading ? 'Searching…' : 'Search'}
+        </button>
+      </form>
+
+      <p className="images__hint">
+        Openly licensed images from Wikimedia Commons and Openverse. Thumbnails are proxied by
+        this instance; full images open at the source.
+      </p>
+
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+
+      {loading && (
+        <p className="images__status" role="status">
+          Searching images…
+        </p>
+      )}
+
+      {!loading && data && (
+        <>
+          <p className="images__meta" aria-live="polite">
+            {data.hits.length === 0
+              ? 'No images found'
+              : `≈ ${formatCount(data.total, region)} images`}{' '}
+            · {data.tookMs} ms
+            {providerNote ? ` · ${providerNote}` : ''}
+          </p>
+          {data.hits.length > 0 ? (
+            <ul className="images__grid">
+              {data.hits.map((hit) => (
+                <li key={hit.id} className="images__item">
+                  <a
+                    className="images__link"
+                    href={hit.pageUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={hit.title}
+                  >
+                    <img
+                      src={`/api/images/proxy?url=${encodeURIComponent(hit.thumbnail)}`}
+                      alt={hit.title}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <span className="images__caption">{hit.title}</span>
+                  </a>
+                  <span className="images__source">
+                    {hit.provider === 'wikimedia' ? 'Wikimedia Commons' : 'Openverse'}
+                    {hit.license ? ` · ${hit.license}` : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="empty">
+              <Beacon size={96} />
+              <strong>No images found</strong>
+              <span>Try a shorter or different query.</span>
+            </div>
+          )}
+        </>
+      )}
+
+      {!loading && !data && !error && (
+        <div className="empty images__empty">
+          <Beacon size={110} />
+          <strong>Search openly licensed images</strong>
+          <span>Wikimedia Commons and Openverse, no API key required.</span>
         </div>
       )}
     </section>
@@ -2842,7 +3056,8 @@ function AboutView({
         domains resolve via DNS + RDAP, IPs get reverse DNS + RDAP, arithmetic is evaluated
         directly, and <code>plate &lt;reg&gt;</code> runs the number plate checker. Questions get a
         short cited answer woven only from retrieved sources. Optional Tor mode searches onion
-        services through a SOCKS proxy.
+        services through a SOCKS proxy. The Images tab searches openly licensed media from
+        Wikimedia Commons and Openverse.
       </p>
       <h3>Self-host on your domain</h3>
       <p>
@@ -2865,6 +3080,9 @@ function AboutView({
         </li>
         <li>
           <code>GET /api/plate/:reg</code> · <code>GET /api/health</code>
+        </li>
+        <li>
+          <code>GET /api/images?q=…</code> · <code>GET /api/images/proxy?url=…</code>
         </li>
         <li>
           <code>GET /api/documents</code> · <code>POST /api/crawl</code> (often locked on public
@@ -2919,6 +3137,11 @@ function PrivacyView({ siteName }: { siteName: string }): JSX.Element {
         <li>
           No analytics, advertising or tracking scripts are bundled with {siteName}. Fonts and all
           other assets are served from this site, not a font CDN.
+        </li>
+        <li>
+          Image search sends the query to Wikimedia Commons and Openverse. Thumbnails are fetched by
+          this server and proxied back, so your browser does not contact those hosts; opening an
+          image&apos;s source page does.
         </li>
         <li>
           A reverse proxy, CDN or hosting provider in front of this instance (for example
