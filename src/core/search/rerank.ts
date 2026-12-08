@@ -30,7 +30,10 @@ function yearOf(value: string | undefined): number | undefined {
   return Number.isFinite(year) && year >= 1990 && year <= 2100 ? year : undefined;
 }
 
-function ageBonus(publishedAt: string | undefined, nowYear: number): { bonus: number; reason?: string } {
+function ageBonus(
+  publishedAt: string | undefined,
+  nowYear: number,
+): { bonus: number; reason?: string } {
   const year = yearOf(publishedAt);
   if (year == null) return { bonus: 0 };
   const age = nowYear - year;

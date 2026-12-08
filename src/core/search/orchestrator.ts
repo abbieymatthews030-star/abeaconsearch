@@ -9,15 +9,10 @@ import { roundMs } from '../timing.js';
 import type { BeaconDocument, SearchQuery, SearchResponse } from '../types.js';
 import type { AnnotatedWebResult, WebBackend } from './fanout.js';
 import { fanOutWebSearch } from './fanout.js';
-import {
-  buildQueryRewrites,
-  buildSearchActions,
-  detectIntent,
-  stripQuotes,
-} from './intent.js';
+import { buildQueryRewrites, buildSearchActions, detectIntent, stripQuotes } from './intent.js';
 import { canonicalUrl, domainOf, scoreMatch, significantTokens, titleKey } from './relevance.js';
 import { rerankHits } from './rerank.js';
-import type { SourceType } from './source-type.js';
+import { classifySourceType, type SourceType } from './source-type.js';
 import type {
   DisplayHit,
   InvestigationOptions,
@@ -110,11 +105,7 @@ function webModeOf(options: RunSearchOptions): WebMode {
 }
 
 /** Tag filters are AND, matching the local engine. Source matches the chip label (`provider`). */
-function passesFilters(
-  item: Ranked,
-  search: SearchQuery,
-  sourceType?: SourceType,
-): boolean {
+function passesFilters(item: Ranked, search: SearchQuery, sourceType?: SourceType): boolean {
   if (search.source && item.hit.provider !== search.source) return false;
   if (search.tags.length > 0 && !search.tags.every((tag) => item.hit.tags.includes(tag))) {
     return false;
@@ -369,30 +360,47 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
 
   const search = options.search;
   const deduped = dedupe(webRanked);
-  const reranked = rerankHits(
-    deduped.map((item) => ({
-      hit: item.hit,
-      plainTitle: item.plainTitle,
-      domain: item.domain,
-      publishedAt: item.publishedAt ?? item.hit.updatedAt,
-    })),
-    stripQuotes(query),
-  ).map((item) => ({
+  const rankable = deduped.map((item) => ({
     hit: item.hit,
     plainTitle: item.plainTitle,
     domain: item.domain,
-    summaryReady:
-      deduped.find((row) => row.hit.id === item.hit.id)?.summaryReady ?? item.hit.origin === 'web',
-    publishedAt: item.publishedAt,
+    publishedAt: item.publishedAt ?? item.hit.updatedAt,
   }));
+  const reranked =
+    mode === 'deep'
+      ? rerankHits(rankable, stripQuotes(query)).map((item) => ({
+          hit: item.hit,
+          plainTitle: item.plainTitle,
+          domain: item.domain,
+          summaryReady:
+            deduped.find((row) => row.hit.id === item.hit.id)?.summaryReady ??
+            item.hit.origin === 'web',
+          publishedAt: item.publishedAt,
+        }))
+      : rankable.map((item) => ({
+          ...item,
+          hit: {
+            ...item.hit,
+            sourceType: classifySourceType({
+              url: item.hit.url,
+              domain: item.domain,
+              provider: item.hit.provider,
+            }),
+            rankReasons: [],
+          },
+          summaryReady:
+            deduped.find((row) => row.hit.id === item.hit.id)?.summaryReady ??
+            item.hit.origin === 'web',
+        }));
 
-  const merged = reranked
-    .filter((item) => passesFilters(item, search, options.sourceType))
+  const eligible = reranked.filter((item) => passesFilters(item, search));
+  const merged = eligible
+    .filter((item) => !options.sourceType || item.hit.sourceType === options.sourceType)
     .sort((a, b) => compareRanked(search.sort, a, b));
   const page = merged.slice(options.search.offset, options.search.offset + options.search.limit);
 
   const sourceTypeFacets: Partial<Record<SourceType, number>> = {};
-  for (const item of merged) {
+  for (const item of eligible) {
     const type = item.hit.sourceType;
     if (!type) continue;
     sourceTypeFacets[type] = (sourceTypeFacets[type] ?? 0) + 1;

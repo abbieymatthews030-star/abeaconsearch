@@ -118,6 +118,36 @@ describe('longtail providers', () => {
     expect(hits[0]?.snippet).toContain('Common Crawl');
   });
 
+  it('does not misuse archive URL indexes as full-text search engines', async () => {
+    const fetchImpl = vi.fn();
+    await expect(
+      new WaybackMachineProvider({ timeoutMs: 2000, fetchImpl }).search('indie search engines', 5),
+    ).resolves.toEqual([]);
+    await expect(
+      new CommonCrawlProvider({ timeoutMs: 2000, fetchImpl }).search('indie search engines', 5),
+    ).resolves.toEqual([]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('treats Common Crawl no-capture responses as an empty result', async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('collinfo.json')) {
+        return jsonResponse([{ 'cdx-api': 'https://index.commoncrawl.org/test-index' }]);
+      }
+      return textResponse('No Captures found', 404, 'text/plain');
+    });
+    await expect(
+      new CommonCrawlProvider({ timeoutMs: 2000, fetchImpl }).search('example.com', 5),
+    ).resolves.toEqual([]);
+  });
+
+  it('ignores malformed API payloads instead of crashing result mapping', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ hits: 'not-an-array' }));
+    await expect(
+      new HackerNewsProvider({ timeoutMs: 2000, fetchImpl }).search('beacon', 5),
+    ).resolves.toEqual([]);
+  });
+
   it('maps Hacker News Algolia hits', async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({

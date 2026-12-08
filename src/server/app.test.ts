@@ -331,6 +331,22 @@ describe('HTTP API', () => {
     });
   });
 
+  it('supports deep mode and its legacy alias on the universal query endpoint', async () => {
+    for (const params of ['mode=deep', 'deep=1']) {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/query?q=research&web=off&sourceType=forum&${params}`,
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        query: 'research',
+        mode: 'deep',
+        sourceTypeFacets: {},
+      });
+    }
+  });
+
   it('weaves an answer from the local index and cites its sources', async () => {
     await app.inject({
       method: 'POST',

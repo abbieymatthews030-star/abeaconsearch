@@ -168,30 +168,30 @@ available as `beacon`.
 
 ## HTTP API
 
-| Method   | Path                  | Description                                          |
-| -------- | --------------------- | ---------------------------------------------------- |
-| `GET`    | `/api/health`         | Liveness + document count                            |
-| `GET`    | `/api/stats`          | Index statistics, top tags/sources                   |
-| `GET`    | `/api/search`         | `?q=&limit=&offset=&tags=&source=&fuzzy=&prefix=`    |
+| Method   | Path                  | Description                                                                                                                                                           |
+| -------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/health`         | Liveness + document count                                                                                                                                             |
+| `GET`    | `/api/stats`          | Index statistics, top tags/sources                                                                                                                                    |
+| `GET`    | `/api/search`         | `?q=&limit=&offset=&tags=&source=&fuzzy=&prefix=`                                                                                                                     |
 | `GET`    | `/api/query`          | Universal box: classify + search + primary card. Supports `?web=`, `?tor=`, `?mode=deep` (or `?deep=1`), `?sourceType=forum\|archive\|official\|news\|blog\|academic` |
-| `GET`    | `/api/suggest`        | Autocomplete suggestions (`?q=&limit=`)              |
-| `GET`    | `/api/answer`         | Woven, cited answer for a query (`?q=&fresh=`) — every claim cited; source disagreements flagged |
-| `GET`    | `/api/settings`       | List runtime settings                                |
-| `PATCH`  | `/api/settings`       | Update runtime settings                              |
-| `GET`    | `/api/diagnostics`    | Health + provider probe snapshot                     |
-| `GET`    | `/api/providers`      | Configured source / provider status                  |
-| `GET`    | `/api/documents`      | List documents (`?limit=&offset=`)                   |
-| `GET`    | `/api/documents/:id`  | Fetch one document                                   |
-| `POST`   | `/api/documents`      | Create/replace a document                            |
-| `PUT`    | `/api/documents/:id`  | Replace a document by id                             |
-| `DELETE` | `/api/documents/:id`  | Delete a document                                    |
-| `POST`   | `/api/documents/bulk` | `{ "documents": [...] }`                             |
-| `POST`   | `/api/crawl`          | `{ "url", "maxPages?", "sameOriginOnly?", "tags?" }` |
-| `POST`   | `/api/index/clear`    | Remove all documents                                 |
-| `GET`    | `/api/plate/:reg`     | Check a number plate (`?vehicle=&mot=&index=`)       |
-| `POST`   | `/api/plate/check`    | `{ "plate", "vehicle?", "mot?", "index?" }`          |
-| `GET`    | `/api/images`         | Image search (`?q=&limit=&offset=`)                  |
-| `GET`    | `/api/images/proxy`   | Proxy an allowlisted thumbnail (`?url=`)             |
+| `GET`    | `/api/suggest`        | Autocomplete suggestions (`?q=&limit=`)                                                                                                                               |
+| `GET`    | `/api/answer`         | Woven, cited answer for a query (`?q=&fresh=`) — every claim cited; source disagreements flagged                                                                      |
+| `GET`    | `/api/settings`       | List runtime settings                                                                                                                                                 |
+| `PATCH`  | `/api/settings`       | Update runtime settings                                                                                                                                               |
+| `GET`    | `/api/diagnostics`    | Health + provider probe snapshot                                                                                                                                      |
+| `GET`    | `/api/providers`      | Configured source / provider status                                                                                                                                   |
+| `GET`    | `/api/documents`      | List documents (`?limit=&offset=`)                                                                                                                                    |
+| `GET`    | `/api/documents/:id`  | Fetch one document                                                                                                                                                    |
+| `POST`   | `/api/documents`      | Create/replace a document                                                                                                                                             |
+| `PUT`    | `/api/documents/:id`  | Replace a document by id                                                                                                                                              |
+| `DELETE` | `/api/documents/:id`  | Delete a document                                                                                                                                                     |
+| `POST`   | `/api/documents/bulk` | `{ "documents": [...] }`                                                                                                                                              |
+| `POST`   | `/api/crawl`          | `{ "url", "maxPages?", "sameOriginOnly?", "tags?" }`                                                                                                                  |
+| `POST`   | `/api/index/clear`    | Remove all documents                                                                                                                                                  |
+| `GET`    | `/api/plate/:reg`     | Check a number plate (`?vehicle=&mot=&index=`)                                                                                                                        |
+| `POST`   | `/api/plate/check`    | `{ "plate", "vehicle?", "mot?", "index?" }`                                                                                                                           |
+| `GET`    | `/api/images`         | Image search (`?q=&limit=&offset=`)                                                                                                                                   |
+| `GET`    | `/api/images/proxy`   | Proxy an allowlisted thumbnail (`?url=`)                                                                                                                              |
 
 ### Search response
 
@@ -320,21 +320,21 @@ Tools: `check_number_plate`, `validate_plate_format`, `decode_plate`,
 All configuration is via environment variables (or a `.env` file — auto-loaded).
 See [`.env.example`](.env.example) for the full list. Common ones:
 
-| Variable                 | Default                    | Description                      |
-| ------------------------ | -------------------------- | -------------------------------- |
-| `BEACON_PORT`            | `7700`                     | HTTP port (`PORT` also honoured) |
-| `BEACON_HOST`            | `0.0.0.0`                  | Bind address                     |
-| `BEACON_DATA_DIR`        | `data`                     | Where the index file is stored   |
-| `BEACON_INDEX_FILE`      | `<data>/index.json`        | Explicit index path              |
-| `BEACON_WEB_DIR`         | `web/dist`                 | Built web UI directory           |
-| `BEACON_CORS_ORIGIN`     | _(all)_                    | Comma-separated allowed origins  |
-| `BEACON_LOG_LEVEL`       | `info`                     | `trace`…`error`, or `silent`     |
-| `BEACON_CRAWL_MAX_PAGES` | `50`                       | Default crawl page budget        |
-| `BEACON_TOR_ENABLED`     | `true`                     | Tor-mode search + onion browse   |
-| `BEACON_TOR_SOCKS`       | `socks5h://127.0.0.1:9050` | Tor SOCKS5h endpoint             |
-| `BEACON_TOR_TIMEOUT_MS`  | `45000`                    | Tor fetch timeout                |
-| `BEACON_IMAGE_SEARCH`    | `true`                     | Images tab + `/api/images`       |
-| `BEACON_IMAGE_SEARCH_TIMEOUT_MS` | `8000`             | Per-provider image timeout       |
+| Variable                         | Default                    | Description                      |
+| -------------------------------- | -------------------------- | -------------------------------- |
+| `BEACON_PORT`                    | `7700`                     | HTTP port (`PORT` also honoured) |
+| `BEACON_HOST`                    | `0.0.0.0`                  | Bind address                     |
+| `BEACON_DATA_DIR`                | `data`                     | Where the index file is stored   |
+| `BEACON_INDEX_FILE`              | `<data>/index.json`        | Explicit index path              |
+| `BEACON_WEB_DIR`                 | `web/dist`                 | Built web UI directory           |
+| `BEACON_CORS_ORIGIN`             | _(all)_                    | Comma-separated allowed origins  |
+| `BEACON_LOG_LEVEL`               | `info`                     | `trace`…`error`, or `silent`     |
+| `BEACON_CRAWL_MAX_PAGES`         | `50`                       | Default crawl page budget        |
+| `BEACON_TOR_ENABLED`             | `true`                     | Tor-mode search + onion browse   |
+| `BEACON_TOR_SOCKS`               | `socks5h://127.0.0.1:9050` | Tor SOCKS5h endpoint             |
+| `BEACON_TOR_TIMEOUT_MS`          | `45000`                    | Tor fetch timeout                |
+| `BEACON_IMAGE_SEARCH`            | `true`                     | Images tab + `/api/images`       |
+| `BEACON_IMAGE_SEARCH_TIMEOUT_MS` | `8000`                     | Per-provider image timeout       |
 
 The container image starts a local Tor SOCKS proxy when Tor mode is enabled.
 Tor may take time to connect after a cold start; the UI reports connection failures.

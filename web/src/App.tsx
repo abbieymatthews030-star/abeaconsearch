@@ -1098,8 +1098,8 @@ function SearchView({
 
   const failedProviders = useMemo(
     () =>
-      (currentResult?.diagnostics ?? []).filter(
-        (item) => ['error', 'failed', 'rate_limited'].includes(item.status),
+      (currentResult?.diagnostics ?? []).filter((item) =>
+        ['error', 'failed', 'rate_limited'].includes(item.status),
       ),
     [currentResult?.diagnostics],
   );
@@ -1194,6 +1194,7 @@ function SearchView({
           type="button"
           className={deepMode ? 'chip chip--active search__deep' : 'chip search__deep'}
           aria-pressed={deepMode}
+          disabled={webMode === 'off'}
           title="Also search Wayback, Common Crawl, Hacker News, Reddit, and Marginalia"
           onClick={() => clientSettings.setValue('deepMode', !deepMode)}
         >
@@ -1350,6 +1351,7 @@ function SearchView({
           )}
           <details className="search__details">
             <summary>Search details</summary>
+            <p>Mode: {currentResult.mode}</p>
             <p>
               Sources tried:{' '}
               {currentResult.attempted.length > 0 ? currentResult.attempted.join(', ') : 'none'}
@@ -1468,9 +1470,7 @@ function SearchView({
               {hit.updatedAt && <span>{relativeTime(hit.updatedAt, region)}</span>}
             </div>
             {hit.rankReasons && hit.rankReasons.length > 0 && (
-              <p className="result__rank-reasons">
-                Ranked for: {hit.rankReasons.join(' · ')}
-              </p>
+              <p className="result__rank-reasons">Ranked for: {hit.rankReasons.join(' · ')}</p>
             )}
           </li>
         ))}
@@ -1491,9 +1491,9 @@ function SearchView({
                     ? 'Some sources could not be reached; results may be incomplete.'
                     : 'No results found.'}
           </p>
-          {currentResult?.rewrites.length ? (
+          {currentResult?.rewrites?.length ? (
             <div className="empty__actions">
-              {currentResult.rewrites.map((rewrite) => (
+              {currentResult.rewrites?.map((rewrite) => (
                 <button
                   key={rewrite}
                   type="button"

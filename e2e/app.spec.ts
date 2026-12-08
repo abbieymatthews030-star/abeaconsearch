@@ -25,6 +25,7 @@ function envelope(
     intent: 'general',
     outcome: options.outcome ?? 'results',
     synthesis: 'possible',
+    mode: 'normal',
     local: {
       query,
       total: 0,
@@ -51,6 +52,8 @@ function envelope(
       },
     ],
     actions: [],
+    rewrites: [],
+    sourceTypeFacets: {},
   };
 }
 

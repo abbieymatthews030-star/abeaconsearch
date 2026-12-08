@@ -766,6 +766,8 @@ describe('runUniversalSearch', () => {
     expect(result.outcome).toBe('error');
     expect(result.results).toHaveLength(0);
     expect(result.rewrites.length).toBeGreaterThan(0);
-    expect(result.diagnostics.some((item) => item.status === 'error')).toBe(true);
+    expect(
+      result.diagnostics.some((item) => ['error', 'failed', 'rate_limited'].includes(item.status)),
+    ).toBe(true);
   });
 });

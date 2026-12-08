@@ -17,8 +17,8 @@ export interface LongtailToggles {
   marginalia: boolean;
 }
 
-function clip(value: string | undefined, max = 320): string | undefined {
-  if (!value) return undefined;
+function clip(value: unknown, max = 320): string | undefined {
+  if (typeof value !== 'string' || !value) return undefined;
   const cleaned = value.replace(/\s+/g, ' ').trim();
   if (!cleaned) return undefined;
   return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
@@ -28,8 +28,8 @@ function webHit(title: string, url: string, snippet?: string): WebResult {
   return snippet ? { title, url, snippet } : { title, url };
 }
 
-function asHttpUrl(value: string | undefined): string | undefined {
-  if (!value) return undefined;
+function asHttpUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value) return undefined;
   try {
     const parsed = new URL(value);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
@@ -57,7 +57,7 @@ async function getJson<T>(
   if (response.status === 429 || response.status === 503) {
     throw new Error(`rate limited (HTTP ${response.status})`);
   }
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return (await response.json()) as T;
 }
 
@@ -85,7 +85,7 @@ export class WaybackMachineProvider implements WebSearchProvider {
   }
 
   async search(query: string, limit: number, signal?: AbortSignal): Promise<WebResult[]> {
-    const host = looksLikeUrlOrHost(query) ?? query.trim().replace(/\s+/g, '');
+    const host = looksLikeUrlOrHost(query);
     if (!host || host.length < 3) return [];
     const capped = Math.min(Math.max(limit, 1), 20);
     const url =
@@ -97,19 +97,23 @@ export class WaybackMachineProvider implements WebSearchProvider {
       `&limit=${capped}`;
     const body = await getJson<unknown>(url, this.config, signal);
     if (!Array.isArray(body) || body.length < 2) return [];
-    const rows = body.slice(1) as Array<[string, string, string, string?]>;
+    const rows = body.slice(1);
     const hits: WebResult[] = [];
     for (const row of rows) {
       if (hits.length >= capped) break;
-      const [original, timestamp, status] = row;
-      if (!original || status !== '200') continue;
-      const archiveUrl = `https://web.archive.org/web/${timestamp}/${original}`;
-      const year = timestamp?.slice(0, 4);
+      if (!Array.isArray(row)) continue;
+      const originalUrl = asHttpUrl(row[0]);
+      const timestamp = typeof row[1] === 'string' ? row[1] : '';
+      if (!originalUrl || row[2] !== '200' || !/^\d{14}$/.test(timestamp)) continue;
+      const archiveUrl = `https://web.archive.org/web/${timestamp}/${originalUrl}`;
+      const year = timestamp.slice(0, 4);
       hits.push(
         webHit(
-          original,
+          originalUrl,
           archiveUrl,
-          clip([year ? `Captured ${year}` : undefined, 'Internet Archive Wayback Machine'].join(' · ')),
+          clip(
+            [year ? `Captured ${year}` : undefined, 'Internet Archive Wayback Machine'].join(' · '),
+          ),
         ),
       );
     }
@@ -135,7 +139,10 @@ export class CommonCrawlProvider implements WebSearchProvider {
       this.config,
       signal,
     );
-    const first = collinfo.find((row) => row['cdx-api'] || row.cdxApi);
+    if (!Array.isArray(collinfo)) {
+      throw new Error('Common Crawl collinfo returned invalid data');
+    }
+    const first = collinfo.find((row) => row && (row['cdx-api'] || row.cdxApi));
     const api = first?.['cdx-api'] || first?.cdxApi;
     if (!api) throw new Error('Common Crawl collinfo returned no cdx-api');
     this.indexApi = api;
@@ -144,12 +151,11 @@ export class CommonCrawlProvider implements WebSearchProvider {
 
   async search(query: string, limit: number, signal?: AbortSignal): Promise<WebResult[]> {
     const host = looksLikeUrlOrHost(query);
-    const needle = host ?? query.trim().replace(/\s+/g, '-');
-    if (!needle || needle.length < 3) return [];
+    if (!host || host.length < 3) return [];
     const capped = Math.min(Math.max(limit, 1), 15);
     const indexApi = await this.latestIndex(signal);
     const url =
-      `${indexApi}?url=${encodeURIComponent(host ? `${host}/*` : `*.${needle}/*`)}` +
+      `${indexApi}?url=${encodeURIComponent(`${host}/*`)}` +
       `&output=json&fl=url,timestamp,status&filter=status:200&limit=${capped}`;
     const response = await fetchWithTimeout(url, {
       headers: { accept: 'application/json', 'user-agent': DEFAULT_USER_AGENT },
@@ -160,6 +166,7 @@ export class CommonCrawlProvider implements WebSearchProvider {
     if (response.status === 429 || response.status === 503) {
       throw new Error(`rate limited (HTTP ${response.status})`);
     }
+    if (response.status === 404) return [];
     if (!response.ok) throw new Error(`Common Crawl returned HTTP ${response.status}`);
     const text = await response.text();
     const hits: WebResult[] = [];
@@ -215,12 +222,16 @@ export class HackerNewsProvider implements WebSearchProvider {
       }>;
     }>(url, this.config, signal);
 
-    return (body.hits ?? [])
+    return (Array.isArray(body.hits) ? body.hits : [])
       .map((hit) => {
+        if (!hit || typeof hit !== 'object') return null;
         const title = hit.title;
-        const hnUrl = hit.objectID ? `https://news.ycombinator.com/item?id=${hit.objectID}` : undefined;
+        if (typeof title !== 'string' || !title.trim()) return null;
+        const hnUrl = hit.objectID
+          ? `https://news.ycombinator.com/item?id=${hit.objectID}`
+          : undefined;
         const url = asHttpUrl(hit.url ?? undefined) || hnUrl;
-        if (!title || !url) return null;
+        if (!url) return null;
         const snippet = [
           hit.points != null ? `${hit.points} points` : undefined,
           hit.num_comments != null ? `${hit.num_comments} comments` : undefined,
@@ -289,18 +300,21 @@ export class RedditProvider implements WebSearchProvider {
       };
     };
 
-    return (body.data?.children ?? [])
+    return (Array.isArray(body.data?.children) ? body.data.children : [])
       .map((child) => {
+        if (!child || typeof child !== 'object') return null;
         const post = child.data;
-        if (!post?.title) return null;
-        const permalink = post.permalink
-          ? `https://www.reddit.com${post.permalink}`
-          : undefined;
+        if (!post?.title || typeof post.title !== 'string') return null;
+        const permalink = post.permalink ? `https://www.reddit.com${post.permalink}` : undefined;
         const url = asHttpUrl(permalink) || asHttpUrl(post.url);
         if (!url) return null;
+        const createdAt =
+          post.created_utc != null && Number.isFinite(post.created_utc)
+            ? new Date(post.created_utc * 1000)
+            : undefined;
         const created =
-          post.created_utc && Number.isFinite(post.created_utc)
-            ? new Date(post.created_utc * 1000).toISOString().slice(0, 10)
+          createdAt && Number.isFinite(createdAt.getTime())
+            ? createdAt.toISOString().slice(0, 10)
             : undefined;
         const snippet = [
           post.subreddit ? `r/${post.subreddit}` : undefined,
@@ -346,11 +360,12 @@ export class MarginaliaProvider implements WebSearchProvider {
       'API-Key': apiKey,
     });
 
-    return (body.results ?? [])
+    return (Array.isArray(body.results) ? body.results : [])
       .map((item) => {
+        if (!item || typeof item !== 'object') return null;
         const url = asHttpUrl(item.url);
-        const title = item.title || url;
-        if (!title || !url) return null;
+        if (!url) return null;
+        const title = typeof item.title === 'string' && item.title.trim() ? item.title : url;
         return webHit(title, url, clip(item.description));
       })
       .filter((hit): hit is WebResult => hit !== null)

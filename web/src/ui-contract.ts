@@ -34,7 +34,13 @@ export const ENVELOPE_FIELDS = [
   'sourceTypeFacets',
 ] as const;
 
-export const QUERY_FIELDS = [...ENVELOPE_FIELDS, 'kind', 'primary', 'ambiguous', 'queryNote'] as const;
+export const QUERY_FIELDS = [
+  ...ENVELOPE_FIELDS,
+  'kind',
+  'primary',
+  'ambiguous',
+  'queryNote',
+] as const;
 
 export const DISPLAY_HIT_FIELDS = [
   'id',

@@ -3,7 +3,9 @@ import { rerankHits } from './rerank.js';
 import { classifySourceType } from './source-type.js';
 import type { DisplayHit } from './types.js';
 
-function hit(partial: Partial<DisplayHit> & Pick<DisplayHit, 'id' | 'title' | 'provider'>): DisplayHit {
+function hit(
+  partial: Partial<DisplayHit> & Pick<DisplayHit, 'id' | 'title' | 'provider'>,
+): DisplayHit {
   return {
     snippet: partial.snippet ?? '',
     origin: partial.origin ?? 'web',
@@ -18,7 +20,10 @@ function hit(partial: Partial<DisplayHit> & Pick<DisplayHit, 'id' | 'title' | 'p
 describe('classifySourceType', () => {
   it('labels forums, archives, academic and official hosts', () => {
     expect(
-      classifySourceType({ url: 'https://news.ycombinator.com/item?id=1', provider: 'Hacker News' }),
+      classifySourceType({
+        url: 'https://news.ycombinator.com/item?id=1',
+        provider: 'Hacker News',
+      }),
     ).toBe('forum');
     expect(
       classifySourceType({
@@ -29,9 +34,9 @@ describe('classifySourceType', () => {
     expect(classifySourceType({ url: 'https://arxiv.org/abs/1234', provider: 'arXiv' })).toBe(
       'academic',
     );
-    expect(classifySourceType({ url: 'https://www.nhs.uk/conditions/', provider: 'DuckDuckGo' })).toBe(
-      'official',
-    );
+    expect(
+      classifySourceType({ url: 'https://www.nhs.uk/conditions/', provider: 'DuckDuckGo' }),
+    ).toBe('official');
   });
 });
 

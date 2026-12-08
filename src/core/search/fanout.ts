@@ -158,8 +158,9 @@ async function runBackend(
     throw new Error(`web backend "${backend.id}" has no provider`);
   }
 
-  for (let i = 0; i < variants.length; i++) {
-    const variant = variants[i];
+  const providerVariants = backend.tier === 'longtail' ? variants.slice(0, 1) : variants;
+  for (let i = 0; i < providerVariants.length; i++) {
+    const variant = providerVariants[i];
     if (!variant) continue;
     if (options.signal?.aborted) {
       skippedForBudget = wasBudgetExhausted();
@@ -265,9 +266,9 @@ async function runBackend(
           ? `${hits.length > 0 ? `${hits.length} relevant` : 'no results'}; retried ${errors.length} failed response${errors.length === 1 ? '' : 's'} (${failureText}: ${errors[errors.length - 1]})`
           : rejectedHits > 0
             ? `${hits.length} relevant; discarded ${rejectedHits} unusable result${rejectedHits === 1 ? '' : 's'}`
-          : hits.length > 0
-            ? `${hits.length} relevant`
-            : 'no relevant results',
+            : hits.length > 0
+              ? `${hits.length} relevant`
+              : 'no relevant results',
       missingEnv: [],
       tookMs,
       resultCount: hits.length,
