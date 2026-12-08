@@ -482,6 +482,26 @@ describe('runUniversalSearch', () => {
     });
     expect(calls).toBeGreaterThan(1);
     expect(forced.results.some((hit) => hit.origin === 'web')).toBe(true);
+
+    calls = 0;
+    const off = await runUniversalSearch({
+      query: 'minisearch ranking',
+      search: searchQuery('minisearch ranking'),
+      engine,
+      config,
+      web: 'off',
+      backends: [
+        backend('DuckDuckGo', async () => {
+          calls += 1;
+          return [];
+        }),
+      ],
+    });
+    expect(calls).toBe(0);
+    expect(off.results).toEqual([]);
+    expect(
+      off.diagnostics.some((item) => item.detail === 'web search disabled for this request'),
+    ).toBe(true);
   });
 
   it('searches deep sources even when the fast tier has useful hits', async () => {

@@ -438,8 +438,8 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       .optional()
       .transform((v): 'auto' | 'off' | 'force' => {
         if (v === undefined) return 'auto';
-        // Boolean true / "true" / "on" / "1" mean "search the web", i.e. force —
-        // not auto (which often skips web when the local index already matched).
+        // `auto` is live-web-on by default; only an explicit off value opts out.
+        // Boolean true / the force aliases select the same always-on behavior.
         if (typeof v === 'boolean') return v ? 'force' : 'off';
         const s = v.trim().toLowerCase();
         if (s === 'force' || s === 'true' || s === 'on' || s === '1') return 'force';

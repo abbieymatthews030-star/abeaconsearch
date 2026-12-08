@@ -36,7 +36,8 @@ export interface RunSearchOptions {
   engine: Searchable;
   config: AnswerConfig;
   /**
-   * `auto` and `force` use live web sources. `off` skips live search.
+   * `auto` and `force` fan out to live web sources on every supported query.
+   * `off` is the explicit opt-out.
    */
   web?: WebMode;
   /** Optional query expansions for focused evidence discovery. */
@@ -297,7 +298,9 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
   }
   const local = emptyLocalResponse({ ...options.search, q: query });
   const webMode = webModeOf(options);
-  const shouldWeb = webMode !== 'off' && WEB_INTENTS.has(intent);
+  // Keep open-web search on by default; only `web=off` disables the fan-out.
+  const shouldWeb =
+    webMode !== 'off' && query.trim().length > 0 && WEB_INTENTS.has(intent);
 
   const specs = options.backends ?? describeWebProviders(options.config);
   const budgetMs =

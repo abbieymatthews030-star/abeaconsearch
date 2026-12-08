@@ -357,40 +357,42 @@ const TAB_PATHS: Record<Tab, string> = {
   settings: '/settings',
 };
 
+const NOINDEX = 'noindex,nofollow,noarchive,nosnippet';
+
 const TAB_META: Record<Tab, { title: string; description: string; robots: string }> = {
   search: {
     title: 'Search · {site}',
     description:
       'Search the live web across 13 keyless sources at once and get cited answers. No account required.',
-    robots: 'noindex,follow',
+    robots: NOINDEX,
   },
   images: {
     title: 'Images · {site}',
     description:
       'Search openly licensed images from Wikimedia Commons and Openverse. No account or API key required.',
-    robots: 'index,follow',
+    robots: NOINDEX,
   },
   history: {
     title: 'Search history · {site}',
     description: 'Your search history is stored only in this browser.',
-    robots: 'noindex,follow',
+    robots: NOINDEX,
   },
   about: {
     title: 'About {site}',
     description:
       '{site} is an open-source metasearch engine with real-time multi-source results, cited answers, and no ads or account.',
-    robots: 'index,follow',
+    robots: NOINDEX,
   },
   privacy: {
     title: 'Privacy · {site}',
     description:
       'What {site} stores, which third-party requests a query makes, and what Tor mode does and does not hide.',
-    robots: 'index,follow',
+    robots: NOINDEX,
   },
   settings: {
     title: 'Settings · {site}',
     description: 'Appearance, search, source and privacy settings.',
-    robots: 'noindex,follow',
+    robots: NOINDEX,
   },
 };
 
@@ -3142,12 +3144,12 @@ function AboutView({
       )}
       <h3>What you can search</h3>
       <p>
-        The Search box is universal. Alongside the local index, Beacon classifies what you typed:
-        domains resolve via DNS + RDAP, IPs get reverse DNS + RDAP, arithmetic is evaluated
-        directly, and <code>plate &lt;reg&gt;</code> runs the number plate checker. Questions get a
-        short cited answer woven only from retrieved sources. Optional Tor mode searches onion
-        services through a SOCKS proxy. The Images tab searches openly licensed media from
-        Wikimedia Commons and Openverse.
+        The Search box is universal. Every supported query fans out across live web sources and
+        configured providers by default, while <code>/api/search</code> keeps the dedicated local
+        index separate. Beacon also classifies domains and IPs, evaluates arithmetic, runs{' '}
+        <code>plate &lt;reg&gt;</code> checks, and builds cited answers from retrieved sources.
+        Optional Tor mode searches onion services through a SOCKS proxy. This site asks other
+        search engines not to index it.
       </p>
       <h3>Self-host on your domain</h3>
       <p>

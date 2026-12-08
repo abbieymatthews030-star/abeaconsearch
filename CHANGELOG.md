@@ -61,6 +61,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Always-on open-web search:** `/api/query` searches configured live
+  providers by default; `web=off` remains the explicit opt-out.
+- **Crawler opt-out:** Beacon's HTML metadata, `robots.txt`, Fastify responses,
+  and both Caddy deployments now send a complete noindex/noarchive/nosnippet
+  directive, while users can still search the open web through Beacon.
 - **System health moved into Settings:** the source-count / index-status line
   no longer sits in the site footer on the home page; Settings → System health
   now carries the connected-source count alongside the per-service rows.

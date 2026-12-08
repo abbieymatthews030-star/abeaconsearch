@@ -73,9 +73,15 @@ async function submitSearch(page: Page, query: string): Promise<void> {
 test('deep links get page metadata, client navigation updates the URL, and unknown pages are HTML 404s', async ({
   page,
 }) => {
-  await page.goto('/about');
+  const about = await page.goto('/about');
   await expect(page).toHaveTitle('About Beacon Search');
   await expect(page.getByRole('heading', { name: 'About Beacon Search' })).toBeVisible();
+  expect(about?.headers()['x-robots-tag']).toContain('noindex');
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+
+  const robots = await page.request.get('/robots.txt');
+  expect(await robots.text()).toContain('Disallow: /');
+  expect(await robots.text()).not.toContain('Sitemap:');
 
   const siteNav = page.getByRole('navigation', { name: 'Site' });
   await siteNav.getByRole('button', { name: 'Privacy' }).click();

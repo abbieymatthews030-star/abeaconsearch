@@ -505,6 +505,8 @@ describe('HTTP API', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.body).toContain('Beacon Search API is running');
+    expect(res.body).toContain('noindex');
+    expect(res.headers['x-robots-tag']).toContain('noindex');
   });
 
   it('honours ?fuzzy=false in the query string (not a truthy string)', async () => {
@@ -685,7 +687,8 @@ describe('SPA deep links, metadata and HTML 404s', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.body).toContain('<title>About Beacon Search</title>');
-    expect(res.body).toContain('content="index,follow"');
+    expect(res.body).toContain('content="noindex,nofollow,noarchive,nosnippet"');
+    expect(res.headers['x-robots-tag']).toContain('noindex');
     expect(res.body).toContain('<link rel="canonical" href="https://example.test/about" />');
   });
 
@@ -697,7 +700,7 @@ describe('SPA deep links, metadata and HTML 404s', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('<title>Search · Beacon Search</title>');
-    expect(res.body).toContain('content="noindex,follow"');
+    expect(res.body).toContain('content="noindex,nofollow,noarchive,nosnippet"');
     expect(res.body).toContain('<link rel="canonical" href="https://example.test/" />');
   });
 
