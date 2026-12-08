@@ -817,12 +817,16 @@ function SearchView({
   const prefix = clientSettings.values.prefix !== false;
   const webModeRaw = String(clientSettings.values.webMode ?? 'auto');
   const webMode = webModeRaw === 'off' || webModeRaw === 'force' ? webModeRaw : 'auto';
+  const deepMode = clientSettings.values.deepMode === true;
   const directAnswers = health?.answer.autoAnswer ?? true;
   const citationsVisible = clientSettings.values.citationsVisible !== false;
   const region = clientSettings.values.region;
   const freshness = clientSettings.values.freshness === true;
   const sort: SearchSort = freshness ? 'newest' : 'relevance';
 
+  const [activeSourceType, setActiveSourceType] = useState<
+    'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic' | undefined
+  >();
   const [page, setPage] = useState(0);
   const [investigation, setInvestigation] = useState<InvestigationOptions>({
     preferPrimarySources: false,
@@ -934,7 +938,18 @@ function SearchView({
 
   useEffect(() => {
     setPage(0);
-  }, [query, sort, searchMode, fuzzy, allowPartialMatch, prefix, torMode, webMode]);
+  }, [
+    query,
+    activeSourceType,
+    sort,
+    searchMode,
+    fuzzy,
+    allowPartialMatch,
+    prefix,
+    torMode,
+    webMode,
+    deepMode,
+  ]);
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -974,6 +989,8 @@ function SearchView({
           web: webParam,
           tor: torMode || undefined,
           investigation: Object.values(investigation).some(Boolean) ? investigation : undefined,
+          mode: deepMode ? 'deep' : undefined,
+          sourceType: activeSourceType,
         },
         controller.signal,
       )
@@ -1002,7 +1019,9 @@ function SearchView({
     allowPartialMatch,
     prefix,
     investigation,
+    activeSourceType,
     webMode,
+    deepMode,
     torMode,
     retryNonce,
   ]);
@@ -1067,6 +1086,23 @@ function SearchView({
   const totalPages = currentResult
     ? Math.max(1, Math.ceil(currentResult.total / resultsPerPage))
     : 1;
+  const facetSourceTypes = useMemo(
+    () =>
+      currentResult?.sourceTypeFacets
+        ? Object.entries(currentResult.sourceTypeFacets)
+            .filter((row): row is [string, number] => typeof row[1] === 'number')
+            .sort((a, b) => b[1] - a[1])
+        : [],
+    [currentResult?.sourceTypeFacets],
+  );
+
+  const failedProviders = useMemo(
+    () =>
+      (currentResult?.diagnostics ?? []).filter(
+        (item) => ['error', 'failed', 'rate_limited'].includes(item.status),
+      ),
+    [currentResult?.diagnostics],
+  );
   // Always show the answer card when we have prose — including knowledge
   // fallbacks (confidence "none") and the narrow deny-list response.
   const answerHasProse = Boolean(
@@ -1153,6 +1189,17 @@ function SearchView({
       <button type="submit" className="search__submit" disabled={!input.trim()}>
         Search
       </button>
+      {!torMode && (
+        <button
+          type="button"
+          className={deepMode ? 'chip chip--active search__deep' : 'chip search__deep'}
+          aria-pressed={deepMode}
+          title="Also search Wayback, Common Crawl, Hacker News, Reddit, and Marginalia"
+          onClick={() => clientSettings.setValue('deepMode', !deepMode)}
+        >
+          {deepMode ? 'Deep on' : 'Deep'}
+        </button>
+      )}
       {suggestOpen && input.trim().length >= 2 && suggestions.length > 0 && (
         <ul className="suggest" role="listbox" id="search-suggest-list">
           {suggestions.map((suggestion: SearchSuggestion, i) => (
@@ -1366,6 +1413,27 @@ function SearchView({
         </p>
       )}
 
+      {facetSourceTypes.length > 0 && (
+        <div className="chips chips--facets" aria-label="Filter by source type">
+          {facetSourceTypes.map(([type, count]) => (
+            <button
+              key={type}
+              type="button"
+              className={activeSourceType === type ? 'chip chip--active' : 'chip'}
+              onClick={() =>
+                setActiveSourceType((prev) =>
+                  prev === type
+                    ? undefined
+                    : (type as 'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic'),
+                )
+              }
+            >
+              {type} <span className="chip__count">{formatCount(count, region)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <ol
         className={
           loading && result && result.query !== query.trim() ? 'results results--stale' : 'results'
@@ -1392,22 +1460,52 @@ function SearchView({
             {showSnippets && hit.snippet && (
               <p className="result__snippet" dangerouslySetInnerHTML={{ __html: hit.snippet }} />
             )}
+            <div className="result__foot">
+              {hit.sourceType && <span className="result__source">{hit.sourceType}</span>}
+              <span className="result__source">
+                {hit.origin === 'web' ? `Web · ${hit.provider}` : hit.provider}
+              </span>
+              {hit.updatedAt && <span>{relativeTime(hit.updatedAt, region)}</span>}
+            </div>
+            {hit.rankReasons && hit.rankReasons.length > 0 && (
+              <p className="result__rank-reasons">
+                Ranked for: {hit.rankReasons.join(' · ')}
+              </p>
+            )}
           </li>
         ))}
       </ol>
 
       {showEmpty && (
-        <p className="search__empty" role="status">
-          {torIssue
-            ? 'Tor search is unavailable.'
-            : currentResult?.outcome === 'unconfigured'
-              ? 'No search sources are connected.'
-              : currentResult?.outcome === 'error'
-                ? 'Search could not be completed.'
-                : currentResult?.outcome === 'partial'
-                  ? 'Some sources could not be reached; results may be incomplete.'
-                  : 'No results found.'}
-        </p>
+        <div className="search__empty" role="status">
+          <p>
+            {torIssue
+              ? 'Tor search is unavailable.'
+              : currentResult?.outcome === 'unconfigured'
+                ? 'No search sources are connected.'
+                : currentResult?.outcome === 'error'
+                  ? failedProviders.length > 0
+                    ? `Search failed: ${failedProviders.map((item) => item.label).join(', ')}.`
+                    : 'Search could not be completed.'
+                  : currentResult?.outcome === 'partial'
+                    ? 'Some sources could not be reached; results may be incomplete.'
+                    : 'No results found.'}
+          </p>
+          {currentResult?.rewrites.length ? (
+            <div className="empty__actions">
+              {currentResult.rewrites.map((rewrite) => (
+                <button
+                  key={rewrite}
+                  type="button"
+                  className="chip"
+                  onClick={() => pickSuggestion(rewrite)}
+                >
+                  Try “{rewrite}”
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
       )}
 
       {currentResult && currentResult.total > resultsPerPage && (
