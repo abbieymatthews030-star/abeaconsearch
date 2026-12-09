@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   classifyProviderError,
   providerError,
+  providerHealthSnapshot,
   providerRuntimeSnapshot,
   resetProviderRuntime,
   runResilient,
@@ -23,6 +24,16 @@ describe('provider runtime', () => {
     );
     expect(value).toBe('ok');
     expect(calls).toBe(2);
+    expect(providerHealthSnapshot().find((entry) => entry.id === 'test-retry')).toMatchObject({
+      attempts: 2,
+      successes: 1,
+      failures: 1,
+      rateLimits: 1,
+    });
+    const health = providerHealthSnapshot().find((entry) => entry.id === 'test-retry');
+    expect(health?.latency.count).toBe(2);
+    expect(health?.lastSuccessAt).toBeTruthy();
+    expect(health?.lastFailureKind).toBe('rate_limited');
   });
 
   it('does not retry a 403 and keeps the forbidden classification', async () => {

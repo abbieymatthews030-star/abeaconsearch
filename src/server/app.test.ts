@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { loadConfig } from '../core/config.js';
 import { createLogger } from '../core/logger.js';
 import { PersistentEngine } from '../core/store.js';
+import { resetProviderRuntime, runResilient } from '../core/search/provider-runtime.js';
 import { buildApp } from './app.js';
 
 const ADMIN_TOKEN = 'test-admin-token';
@@ -713,6 +714,9 @@ describe('HTTP API', () => {
         'domain_lookups',
         'dvla_vehicle',
         'dvsa_mot',
+        'brave',
+        'duckduckgo',
+        'wayback_machine',
         'answer_web_search',
         'answer_llm',
       ]),
@@ -720,6 +724,22 @@ describe('HTTP API', () => {
     const dvla = res.json().providers.find((p: { id: string }) => p.id === 'dvla_vehicle');
     expect(dvla.status).toBe('not_configured');
     expect(dvla.testable).toBe(false);
+  });
+
+  it('surfaces fan-out health on the matching provider row', async () => {
+    resetProviderRuntime();
+    await runResilient('duckduckgo', async () => [], { key: 'health-test' });
+    const res = await app.inject({ method: 'GET', url: '/api/providers' });
+    const duckduckgo = res.json().providers.find((p: { id: string }) => p.id === 'duckduckgo');
+    expect(duckduckgo.health).toMatchObject({
+      attempts: 1,
+      successes: 1,
+      failures: 0,
+      rateLimits: 0,
+    });
+    expect(duckduckgo.health.latency.count).toBe(1);
+    expect(typeof duckduckgo.health.lastSuccessAt).toBe('string');
+    resetProviderRuntime();
   });
 
   it('404s testing an unknown provider and 400s a non-testable one', async () => {

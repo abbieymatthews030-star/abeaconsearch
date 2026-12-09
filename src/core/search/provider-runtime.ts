@@ -5,6 +5,8 @@
  * is skipped instead of retried on every query.
  */
 
+import { LatencyWindow, type LatencySnapshot } from '../metrics.js';
+
 export type ProviderFailureKind =
   | 'rate_limited'
   | 'forbidden'
@@ -182,6 +184,62 @@ const breakers = new Map<string, CircuitBreaker>();
 const buckets = new Map<string, TokenBucket>();
 const cache = new Map<string, CachedValue>();
 
+export interface ProviderHealthSnapshot {
+  id: string;
+  attempts: number;
+  successes: number;
+  failures: number;
+  rateLimits: number;
+  latency: LatencySnapshot;
+  lastAttemptAt?: string;
+  lastSuccessAt?: string;
+  lastFailureAt?: string;
+  lastFailureKind?: ProviderFailureKind;
+}
+
+class ProviderHealth {
+  attempts = 0;
+  successes = 0;
+  failures = 0;
+  rateLimits = 0;
+  readonly latency = new LatencyWindow(100);
+  lastAttemptAt?: string;
+  lastSuccessAt?: string;
+  lastFailureAt?: string;
+  lastFailureKind?: ProviderFailureKind;
+}
+
+const health = new Map<string, ProviderHealth>();
+
+function healthFor(id: string): ProviderHealth {
+  let value = health.get(id);
+  if (!value) {
+    value = new ProviderHealth();
+    health.set(id, value);
+  }
+  return value;
+}
+
+function recordSuccess(id: string, latencyMs: number): void {
+  const value = healthFor(id);
+  value.attempts += 1;
+  value.successes += 1;
+  value.lastAttemptAt = new Date().toISOString();
+  value.lastSuccessAt = value.lastAttemptAt;
+  value.latency.record(latencyMs);
+}
+
+function recordFailure(id: string, latencyMs: number, failure: ProviderFailure): void {
+  const value = healthFor(id);
+  value.attempts += 1;
+  value.failures += 1;
+  if (failure.kind === 'rate_limited') value.rateLimits += 1;
+  value.lastAttemptAt = new Date().toISOString();
+  value.lastFailureAt = value.lastAttemptAt;
+  value.lastFailureKind = failure.kind;
+  value.latency.record(latencyMs);
+}
+
 /** Per-provider pacing — scholarly APIs are far stricter than the open web. */
 const RATE_LIMITS: Record<string, { capacity: number; refillMs: number }> = {
   semantic_scholar: { capacity: 1, refillMs: 1_500 },
@@ -235,6 +293,7 @@ export function resetProviderRuntime(): void {
   breakers.clear();
   buckets.clear();
   cache.clear();
+  health.clear();
 }
 
 export interface ResilientOptions {
@@ -276,8 +335,10 @@ export async function runResilient<T>(
     if (options.signal?.aborted) {
       throw new ProviderError('aborted', { kind: 'budget', retryable: false });
     }
+    const attemptStartedAt = performance.now();
     try {
       const value = await fn();
+      recordSuccess(providerId, performance.now() - attemptStartedAt);
       breaker.recordSuccess();
       // Do not cache emptiness: a re-run (especially ?web=force) should retry a
       // source that found nothing rather than replay the blank answer for a minute.
@@ -287,6 +348,7 @@ export async function runResilient<T>(
       return value;
     } catch (error) {
       const failure = classifyProviderError(error);
+      recordFailure(providerId, performance.now() - attemptStartedAt, failure);
       if (failure.kind === 'budget') throw error;
       breaker.recordFailure();
       if (failure.retryable && attempt < RETRY_LIMIT && !options.signal?.aborted) {
@@ -307,4 +369,19 @@ export function providerRuntimeSnapshot(): Array<{ id: string; openUntil: number
   return [...breakers.entries()]
     .filter(([, breaker]) => breaker.openUntil > 0)
     .map(([id, breaker]) => ({ id, openUntil: breaker.openUntil }));
+}
+
+export function providerHealthSnapshot(): ProviderHealthSnapshot[] {
+  return [...health.entries()].map(([id, value]) => ({
+    id,
+    attempts: value.attempts,
+    successes: value.successes,
+    failures: value.failures,
+    rateLimits: value.rateLimits,
+    latency: value.latency.snapshot(),
+    lastAttemptAt: value.lastAttemptAt,
+    lastSuccessAt: value.lastSuccessAt,
+    lastFailureAt: value.lastFailureAt,
+    lastFailureKind: value.lastFailureKind,
+  }));
 }

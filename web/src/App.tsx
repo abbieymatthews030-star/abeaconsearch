@@ -3922,6 +3922,30 @@ function SourcesSection({
                         {relativeTime(p.lastCheckedAt, region)}
                       </span>
                     )}
+                    {p.health && (
+                      <div className="provider-row__health">
+                        <span>
+                          {p.health.successes}/{p.health.attempts} successful
+                        </span>
+                        <span>{p.health.failures} failures</span>
+                        <span>{p.health.rateLimits} rate limits</span>
+                        <span>
+                          p50 {Math.round(p.health.latency.p50)} ms · p95{' '}
+                          {Math.round(p.health.latency.p95)} ms
+                        </span>
+                        <span>
+                          {p.health.lastSuccessAt
+                            ? `last success ${relativeTime(p.health.lastSuccessAt, region)}`
+                            : 'no successful response yet'}
+                        </span>
+                        {p.health.lastFailureKind && p.health.lastFailureAt && (
+                          <span>
+                            last failure {p.health.lastFailureKind.replace(/_/g, ' ')}{' '}
+                            {relativeTime(p.health.lastFailureAt, region)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {p.testable && canAdmin && (
                       <button
                         type="button"

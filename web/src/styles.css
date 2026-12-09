@@ -2778,6 +2778,21 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+.provider-row__health {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+  padding-left: 1.35rem;
+  color: var(--faint);
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.provider-row__health span::before {
+  content: '· ';
+}
+
 /* ============================================================
    Responsive
    ============================================================ */

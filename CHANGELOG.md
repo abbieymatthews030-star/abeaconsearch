@@ -64,6 +64,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Provider health dashboard:** each real web provider now reports bounded
+  runtime latency, attempts, successes, failures, rate-limit counts, and
+  last-success/failure freshness without storing query text.
 - **Query rewriting and corrections:** quoted phrases are enforced in the local
   index, common misspellings and intent-aware rewrites are reused by web search,
   and empty/error cards surface did-you-mean suggestions.
