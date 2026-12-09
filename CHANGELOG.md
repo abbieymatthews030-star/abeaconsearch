@@ -8,6 +8,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Worldwide plate checker:** choose a country in the UI, API, CLI, MCP tools,
+  or search box (`plate FR AB-123-CD`). Offline format and encoded age/region
+  checks cover the listed jurisdictions; live DVLA/DVSA lookups remain GB-only.
 - **Deep search mode:** `?mode=deep` / `?deep=1` on `/api/query` (and a Deep
   toggle in the UI) fans out to long-tail keyless providers — Wayback Machine
   CDX, Common Crawl index, Hacker News (Algolia), Reddit JSON, and Marginalia

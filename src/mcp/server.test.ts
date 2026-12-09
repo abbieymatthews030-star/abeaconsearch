@@ -61,6 +61,7 @@ describe('Beacon MCP server', () => {
         'check_number_plate',
         'decode_plate',
         'dvla_vehicle_enquiry',
+        'list_plate_countries',
         'mot_history',
         'validate_plate_format',
       ].sort(),
@@ -76,6 +77,34 @@ describe('Beacon MCP server', () => {
     expect(data.format).toBe('current');
     expect(data.region.office).toBe('Wimbledon');
     expect(data.age.approxYear).toBe(2001);
+  });
+
+  it('lists countries and decodes non-UK plates', async () => {
+    const countries = await client.callTool({ name: 'list_plate_countries', arguments: {} });
+    expect(
+      (JSON.parse(textOf(countries)).countries as Array<{ code: string }>).some(
+        (country) => country.code === 'FR',
+      ),
+    ).toBe(true);
+
+    const decoded = await client.callTool({
+      name: 'decode_plate',
+      arguments: { plate: 'AB-123-CD', country: 'FR' },
+    });
+    expect(JSON.parse(textOf(decoded))).toMatchObject({
+      valid: true,
+      format: 'fr-siv',
+      country: { code: 'FR', name: 'France' },
+    });
+  });
+
+  it('returns a tool error for an unknown plate country', async () => {
+    const result = await client.callTool({
+      name: 'validate_plate_format',
+      arguments: { plate: 'AB12CDE', country: 'ZZ' },
+    });
+    expect((result as ToolResult).isError).toBe(true);
+    expect(textOf(result)).toContain('Unknown plate country');
   });
 
   it('runs the full automatic check and returns structured content', async () => {

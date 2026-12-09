@@ -36,6 +36,24 @@ describe('classifyQuery', () => {
     });
   });
 
+  it('classifies "plate <country> <reg>" when the country code is known', () => {
+    expect(classifyQuery('plate FR AB-123-CD')).toEqual({
+      kind: 'plate',
+      value: 'AB123CD',
+      country: 'FR',
+    });
+    expect(classifyQuery('plate US ABC1234')).toEqual({
+      kind: 'plate',
+      value: 'ABC1234',
+      country: 'US',
+    });
+    // Two-letter token that is not a country stays part of the registration input.
+    expect(classifyQuery('plate ZZ ABC123')).toEqual({
+      kind: 'plate',
+      value: 'ZZABC123',
+    });
+  });
+
   it('falls back to a plain search for everything else', () => {
     expect(classifyQuery('react hooks')).toEqual({ kind: 'general', value: 'react hooks' });
     expect(classifyQuery('node.js framework')).toEqual({

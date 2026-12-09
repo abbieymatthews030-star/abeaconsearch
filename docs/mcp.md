@@ -12,9 +12,10 @@ concurrent-writer races).
 
 | Tool                    | What it does                                                         | Needs                                                                   |
 | ----------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `check_number_plate`    | Full automatic report: format, age, region + optional DVLA/DVSA data | — (more with API keys)                                                  |
-| `validate_plate_format` | Structural validity of a registration mark                           | —                                                                       |
-| `decode_plate`          | Age period + DVLA region/office, offline                             | —                                                                       |
+| `check_number_plate`    | Country-aware report: format, encoded age/region + optional GB DVLA/DVSA data | — (more with GB API keys)                                              |
+| `list_plate_countries`  | Supported ISO countries, examples, and live-lookup capabilities      | —                                                                       |
+| `validate_plate_format` | Offline structural validity for the selected country                 | `country` is optional (default `GB`)                                    |
+| `decode_plate`          | Encoded age / region / series data for the selected country, offline | `country` is optional (default `GB`)                                    |
 | `dvla_vehicle_enquiry`  | Make/colour/year/tax/MOT status                                      | `DVLA_VES_API_KEY`                                                      |
 | `mot_history`           | Full MOT test history, mileage, defects                              | `MOT_CLIENT_ID` / `MOT_CLIENT_SECRET` / `MOT_API_KEY` / `MOT_TOKEN_URL` |
 | `beacon_search`         | Full-text search the index                                           | a running `beacon serve`                                                |

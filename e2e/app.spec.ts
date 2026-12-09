@@ -286,3 +286,12 @@ test('a plate query renders the plate card from the offline checker', async ({ p
   await expect(page.locator('.plate__mark')).toHaveText('LA51 ABC');
   await expect(page.locator('.primary-card--plate')).toBeVisible();
 });
+
+test('a country-prefixed plate query uses the selected worldwide decoder', async ({ page }) => {
+  await page.goto('/');
+  await submitSearch(page, 'plate FR AB-123-CD');
+  const card = page.locator('.primary-card--plate');
+  await expect(card.locator('.plate__mark')).toHaveText('AB-123-CD');
+  await expect(card.locator('.plate__facts')).toContainText('France (FR)');
+  await expect(card.locator('.checks')).toContainText('Matches the France fr-siv plate format');
+});

@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import type { DomainLookup } from './lookups/domain.js';
 import type { IpLookup } from './lookups/ip.js';
+import { normalizeCountryCode } from './plate/countries/index.js';
 import { parsePlateQuery } from './plate/parse-query.js';
 import type { PlateCheck } from './plate/types.js';
 import { CALCULATION_RE, DOMAIN_RE, PLATE_RE } from './query-patterns.js';
@@ -12,6 +13,8 @@ export type QueryKind = 'domain' | 'ip' | 'calculation' | 'plate' | 'general';
 export interface ClassifiedQuery {
   kind: QueryKind;
   value: string;
+  /** ISO country code when the query is `plate <country> <registration>`. */
+  country?: string;
   /** Set for plate queries whose input contained more than one plausible token. */
   ambiguous?: boolean;
   /** Human-readable explanation of `ambiguous`. */
@@ -27,11 +30,18 @@ export function classifyQuery(raw: string): ClassifiedQuery {
   const q = raw.trim();
 
   if (PLATE_RE.test(q)) {
-    const parsed = parsePlateQuery(q.replace(/^plate\s+/i, ''));
+    const plateInput = q.replace(/^plate\s+/i, '').trim();
+    const tokens = plateInput.split(/\s+/).filter(Boolean);
+    const explicitCountry = tokens.length > 1 ? normalizeCountryCode(tokens[0]) : null;
+    const country = explicitCountry ?? undefined;
+    const registrationInput =
+      explicitCountry !== null ? tokens.slice(1).join(' ') : plateInput;
+    const parsed = parsePlateQuery(registrationInput);
     if (parsed) {
       return {
         kind: 'plate',
         value: parsed.value,
+        ...(country ? { country } : {}),
         ...(parsed.ambiguous
           ? { ambiguous: true, ...(parsed.note ? { note: parsed.note } : {}) }
           : {}),
