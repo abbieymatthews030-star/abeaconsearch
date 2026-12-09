@@ -45,6 +45,23 @@ describe('wantsDeepWebSources', () => {
     expect(wantsDeepWebSources('what is my IP address?', 'network')).toBe(false);
   });
 
+  it('separates navigation, research, image, IP, plate, and person intent', () => {
+    expect(detectIntent('github login')).toBe('navigation');
+    expect(detectIntent('Open the TypeScript documentation homepage')).toBe('navigation');
+    expect(detectIntent('graph neural network papers')).toBe('research');
+    expect(detectIntent('images of alpine lakes')).toBe('image');
+    expect(detectIntent('lookup 8.8.8.8')).toBe('ip');
+    expect(detectIntent('plate FR AB-123-CD')).toBe('plate');
+    expect(detectIntent('Abbiey Matthews Tasmania')).toBe('person');
+    expect(detectIntent('What is CRISPR?')).toBe('question');
+  });
+
+  it('only enables the deep scholarly tier for research-shaped intents', () => {
+    expect(wantsDeepWebSources('systematic review evidence', 'research')).toBe(true);
+    expect(wantsDeepWebSources('images of alpine lakes', 'image')).toBe(false);
+    expect(wantsDeepWebSources('github login', 'navigation')).toBe(false);
+  });
+
   it('includes deep sources for a person query that names a paper or DOI', () => {
     expect(wantsDeepWebSources('Ada Lovelace arxiv paper', 'person')).toBe(true);
   });

@@ -73,6 +73,31 @@ describe('runUniversalSearch', () => {
     expect(result.outcome === 'results' || result.outcome === 'partial').toBe(true);
   });
 
+  it.each([
+    ['github login', 'navigation'],
+    ['images of alpine lakes', 'image'],
+    ['graph neural network papers', 'research'],
+  ] as const)('fans out the web for %s intent', async (query, intent) => {
+    const result = await runUniversalSearch({
+      query,
+      search: searchQuery(query),
+      engine: new SearchEngine(),
+      config,
+      backends: [
+        backend('DuckDuckGo', async () => [
+          {
+            title: query,
+            url: `https://example.com/${intent}`,
+            snippet: query,
+          },
+        ]),
+      ],
+    });
+
+    expect(result.intent).toBe(intent);
+    expect(result.results).toHaveLength(1);
+  });
+
   it('uses external results when the local index has nothing relevant', async () => {
     const engine = new SearchEngine();
     const result = await runUniversalSearch({

@@ -9,6 +9,12 @@ const USERNAME_RE = /^[@/][A-Za-z0-9._-]{2,32}$/;
 const QUESTION_RE =
   /^(who|what|whats|when|where|why|how|is|are|was|were|does|do|did|can|could|should|would|will|which|whom|whose|define|explain|tell)\b/i;
 const COMPANY_RE = /\b(inc|llc|ltd|gmbh|corp|corporation|company|plc|limited)\b\.?$/i;
+const IMAGE_RE =
+  /\b(images?|photos?|pictures?|pics?|wallpapers?|logos?|screenshots?|diagrams?|illustrations?|memes?|gif|gifs|svg|png|jpeg|jpg)\b/i;
+const NAVIGATION_RE =
+  /^(?:open|go to|visit|navigate to|take me to)\b|\b(?:login|log in|sign in|homepage|official site|official website)\b/i;
+const IP_IN_QUERY_RE =
+  /(?:\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\b)/gi;
 const LOCATION_RE =
   /\b(near|nearby|nearest|closest|outside|around me|from me|postcode|zip code|postal code|located in|based in)\b/i;
 const UK_POSTCODE_RE = /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i;
@@ -81,6 +87,7 @@ const SCHOLARLY_RE =
  * tier so slow scholarly APIs do not gate the result list.
  */
 export function wantsDeepWebSources(query: string, intent: SearchIntent): boolean {
+  if (intent === 'research') return true;
   if (intent === 'person' || intent === 'company' || intent === 'domain' || intent === 'ip') {
     return SCHOLARLY_RE.test(query);
   }
@@ -89,7 +96,9 @@ export function wantsDeepWebSources(query: string, intent: SearchIntent): boolea
     intent === 'username' ||
     intent === 'phone' ||
     intent === 'location' ||
-    intent === 'network'
+    intent === 'network' ||
+    intent === 'navigation' ||
+    intent === 'image'
   ) {
     return false;
   }
@@ -115,11 +124,15 @@ export function detectIntent(raw: string): SearchIntent {
   if (PHONE_RE.test(q)) return 'phone';
   if (USERNAME_RE.test(q)) return 'username';
   if (isIP(q)) return 'ip';
+  if ((q.match(IP_IN_QUERY_RE) ?? []).some((match) => isIP(match))) return 'ip';
   if (DOMAIN_RE.test(q)) return 'domain';
   if (CALCULATION_RE.test(q)) return 'calculation';
   if (COMPANY_RE.test(q)) return 'company';
   if (NETWORK_QUERY_RE.test(q)) return 'network';
+  if (IMAGE_RE.test(q)) return 'image';
+  if (SCHOLARLY_RE.test(q)) return 'research';
   if (q.includes('?') || QUESTION_RE.test(q)) return 'question';
+  if (NAVIGATION_RE.test(q)) return 'navigation';
   if (LOCATION_RE.test(q) || UK_POSTCODE_RE.test(q)) return 'location';
   if (looksLikePerson(q)) return 'person';
   return 'general';

@@ -76,6 +76,9 @@ const WEB_INTENTS = new Set([
   'location',
   'network',
   'question',
+  'navigation',
+  'research',
+  'image',
   'factual',
   'general',
 ]);
