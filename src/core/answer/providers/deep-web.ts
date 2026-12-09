@@ -26,8 +26,44 @@ function clip(value: string | undefined, max = 320): string | undefined {
   return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
 }
 
-function webHit(title: string, url: string, snippet?: string): WebResult {
-  return snippet ? { title, url, snippet } : { title, url };
+function webHit(
+  title: string,
+  url: string,
+  snippet?: string,
+  metadata: Pick<WebResult, 'publishedAt' | 'language'> = {},
+): WebResult {
+  return {
+    title,
+    url,
+    ...(snippet ? { snippet } : {}),
+    ...(metadata.publishedAt ? { publishedAt: metadata.publishedAt } : {}),
+    ...(metadata.language ? { language: metadata.language } : {}),
+  };
+}
+
+function publishedYear(value: string | number | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const year = String(value).match(/^\d{4}/)?.[0];
+  return year ? `${year}-01-01` : undefined;
+}
+
+function normalizePublishedDate(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  if (/^\d{4}$/.test(value)) return `${value}-01-01`;
+  if (/^\d{4}-\d{2}$/.test(value)) return `${value}-01`;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return Number.isNaN(Date.parse(value)) ? undefined : value;
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString().slice(0, 10);
+}
+
+function publishedDateParts(parts: number[] | undefined): string | undefined {
+  if (!parts || parts.length === 0) return undefined;
+  const [year, month = 1, day = 1] = parts;
+  if (!year || !Number.isFinite(month) || !Number.isFinite(day)) return undefined;
+  const value = `${year.toString().padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return Number.isNaN(Date.parse(value)) ? undefined : value;
 }
 
 function asHttpUrl(value: string | undefined): string | undefined {
@@ -137,7 +173,9 @@ export class OpenAlexProvider implements WebSearchProvider {
         const year = work.publication_year ? String(work.publication_year) : undefined;
         const abstract = openAlexAbstract(work.abstract_inverted_index);
         const snippet = [year, abstract].filter(Boolean).join(' · ') || undefined;
-        return webHit(title, url, clip(snippet));
+        return webHit(title, url, clip(snippet), {
+          publishedAt: publishedYear(work.publication_year),
+        });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);
@@ -183,7 +221,9 @@ export class SemanticScholarProvider implements WebSearchProvider {
         const snippet = [paper.year ? String(paper.year) : undefined, authors, paper.abstract]
           .filter(Boolean)
           .join(' · ');
-        return webHit(title, url, clip(snippet));
+        return webHit(title, url, clip(snippet), {
+          publishedAt: publishedYear(paper.year),
+        });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);
@@ -229,7 +269,9 @@ export class CrossrefProvider implements WebSearchProvider {
         const snippet = [year ? String(year) : undefined, venue, abstract]
           .filter(Boolean)
           .join(' · ');
-        return webHit(title, url, clip(snippet));
+        return webHit(title, url, clip(snippet), {
+          publishedAt: publishedDateParts(item.issued?.['date-parts']?.[0]),
+        });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);
@@ -277,9 +319,14 @@ function parseArxivAtom(xml: string, limit: number): WebResult[] {
     const title = textBetween(entry, 'title')?.replace(/\s+/g, ' ').trim();
     const id = textBetween(entry, 'id');
     const summary = textBetween(entry, 'summary')?.replace(/\s+/g, ' ').trim();
+    const published = textBetween(entry, 'published');
     const url = absUrlFromArxivId(id) || asHttpUrl(id);
     if (!title || !url) continue;
-    hits.push(webHit(title, url, clip(summary)));
+    hits.push(
+      webHit(title, url, clip(summary), {
+        publishedAt: published ? published.slice(0, 10) : undefined,
+      }),
+    );
   }
   return hits;
 }
@@ -339,7 +386,9 @@ export class EuropePmcProvider implements WebSearchProvider {
         const snippet = [item.pubYear, item.journalTitle, item.abstractText || item.authorString]
           .filter(Boolean)
           .join(' · ');
-        return webHit(title, url, clip(snippet));
+        return webHit(title, url, clip(snippet), {
+          publishedAt: publishedYear(item.pubYear),
+        });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);
@@ -379,7 +428,7 @@ export class WikidataProvider implements WebSearchProvider {
           asHttpUrl(item.url) ||
           (item.id ? `https://www.wikidata.org/wiki/${item.id}` : undefined);
         if (!title || !url) return null;
-        return webHit(title, url, clip(item.description));
+        return webHit(title, url, clip(item.description), { language: 'en' });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);
@@ -425,7 +474,9 @@ export class InternetArchiveProvider implements WebSearchProvider {
         const snippet = [doc.year ? String(doc.year) : undefined, doc.mediatype, description]
           .filter(Boolean)
           .join(' · ');
-        return webHit(title || id, url, clip(snippet));
+        return webHit(title || id, url, clip(snippet), {
+          publishedAt: publishedYear(doc.year),
+        });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);
@@ -469,7 +520,9 @@ export class OpenLibraryProvider implements WebSearchProvider {
         ]
           .filter(Boolean)
           .join(' · ');
-        return webHit(doc.title, url, clip(snippet));
+        return webHit(doc.title, url, clip(snippet), {
+          publishedAt: publishedYear(doc.first_publish_year),
+        });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);
@@ -516,7 +569,9 @@ export class DoajProvider implements WebSearchProvider {
         const snippet = [bib.year ? String(bib.year) : undefined, bib.journal?.title, bib.abstract]
           .filter(Boolean)
           .join(' · ');
-        return webHit(bib.title, url, clip(snippet));
+        return webHit(bib.title, url, clip(snippet), {
+          publishedAt: publishedYear(bib.year),
+        });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);
@@ -566,7 +621,9 @@ export class LocProvider implements WebSearchProvider {
           ? item.original_format[0]
           : item.original_format;
         const snippet = [item.date, format, description].filter(Boolean).join(' · ');
-        return webHit(title, url, clip(snippet));
+        return webHit(title, url, clip(snippet), {
+          publishedAt: normalizePublishedDate(item.date),
+        });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);
@@ -610,7 +667,9 @@ export class GutenbergProvider implements WebSearchProvider {
         ]
           .filter(Boolean)
           .join(' · ');
-        return webHit(book.title, url, clip(snippet));
+        return webHit(book.title, url, clip(snippet), {
+          language: book.languages?.[0],
+        });
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, limit);

@@ -23,6 +23,7 @@ export interface BuildAppOptions {
 const PLACEHOLDER_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Beacon Search</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
 <style>body{font:16px/1.6 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1.5rem;color:#1a1a2e}code{background:#eee;padding:.15em .4em;border-radius:4px}</style>
 </head><body>
 <h1>🔦 Beacon Search API is running</h1>
@@ -39,50 +40,45 @@ const PLACEHOLDER_PAGE = `<!doctype html>
 interface SpaPage {
   title: string;
   description: string;
-  robots: 'index,follow' | 'noindex,follow';
   /** Canonical path; `/search` maps to `/` to avoid a duplicate landing page. */
   canonicalPath: string;
 }
+
+const NOINDEX = 'noindex,nofollow,noarchive,nosnippet';
 
 const SPA_PAGES: Record<string, SpaPage> = {
   '/search': {
     title: 'Search · {site}',
     description:
       'Search the live web across 13 keyless sources at once and get cited answers. No account required.',
-    robots: 'noindex,follow',
     canonicalPath: '/',
   },
   '/history': {
     title: 'Search history · {site}',
     description: 'Your search history is stored only in this browser.',
-    robots: 'noindex,follow',
     canonicalPath: '/history',
   },
   '/images': {
     title: 'Images · {site}',
     description:
       'Search openly licensed images from Wikimedia Commons and Openverse. No account or API key required.',
-    robots: 'index,follow',
     canonicalPath: '/images',
   },
   '/about': {
     title: 'About {site}',
     description:
       '{site} is an open-source metasearch engine with real-time multi-source results, cited answers, and no ads or account.',
-    robots: 'index,follow',
     canonicalPath: '/about',
   },
   '/privacy': {
     title: 'Privacy · {site}',
     description:
       'What {site} stores, which third-party requests a query makes, and what Tor mode does and does not hide.',
-    robots: 'index,follow',
     canonicalPath: '/privacy',
   },
   '/settings': {
     title: 'Settings · {site}',
     description: 'Appearance, search, source and privacy settings.',
-    robots: 'noindex,follow',
     canonicalPath: '/settings',
   },
 };
@@ -113,7 +109,7 @@ function renderSpaShell(
       /<meta\s+name="description"[\s\S]*?>/i,
       `<meta name="description" content="${description}" />`,
     )
-    .replace(/<meta\s+name="robots"[^>]*>/i, `<meta name="robots" content="${page.robots}" />`)
+    .replace(/<meta\s+name="robots"[^>]*>/i, `<meta name="robots" content="${NOINDEX}" />`)
     .replace(/<link\s+rel="canonical"[^>]*>/i, `<link rel="canonical" href="${canonical}" />`)
     .replace(/<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${title}" />`)
     .replace(
@@ -139,7 +135,7 @@ function notFoundHtml(): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Page not found · Beacon Search</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex,follow">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
 <style>body{font:16px/1.6 system-ui,sans-serif;max-width:34rem;margin:5rem auto;padding:0 1.5rem;color:#f7f6f2;background:#0c0c0d}a{color:#c9b458}</style>
 </head><body>
 <h1>Page not found</h1>
@@ -207,6 +203,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     reply.header('x-frame-options', 'DENY');
     reply.header('referrer-policy', 'strict-origin-when-cross-origin');
     reply.header('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+    reply.header('x-robots-tag', NOINDEX);
     if (request.protocol === 'https') {
       reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
     }

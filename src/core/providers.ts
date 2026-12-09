@@ -5,6 +5,7 @@ import { lookupDomain } from './lookups/domain.js';
 import type { PlateChecker } from './plate/checker.js';
 import type { PersistentEngine } from './store.js';
 import { probeTorSocks } from './tor/index.js';
+import { providerHealthSnapshot, type ProviderHealthSnapshot } from './search/provider-runtime.js';
 
 export type ProviderGroup = 'web' | 'network' | 'vehicle' | 'ai' | 'privacy';
 export type ProviderStatusValue =
@@ -19,6 +20,7 @@ export interface ProviderStatus {
   /** Present once this provider has been test-probed this session. */
   latencyMs?: number;
   lastCheckedAt?: string;
+  health?: ProviderHealthSnapshot & { freshnessMs?: number };
   testable: boolean;
 }
 
@@ -77,7 +79,7 @@ export function listProviders(deps: ProvidersDeps, cache: ProbeCache): ProviderS
   const activeWeb = webSpecs.filter((spec) => spec.provider);
   const llm = createLlmSynthesizers(config.answer);
 
-  return [
+  const rows: ProviderStatus[] = [
     {
       id: 'local_index',
       label: 'Local full-text index',
@@ -94,6 +96,19 @@ export function listProviders(deps: ProvidersDeps, cache: ProbeCache): ProviderS
       detail: 'fetches on demand, respects robots.txt',
       testable: false,
     },
+    ...webSpecs.map((spec) =>
+      resolve(
+        {
+          id: spec.id,
+          label: spec.label,
+          group: 'web',
+          configured: Boolean(spec.provider),
+          unconfiguredDetail: `set ${spec.missingEnv.join(' or ')} to enable`,
+          configuredDetail: `${spec.tier} web provider`,
+        },
+        cache,
+      ),
+    ),
     config.lookups.enabled
       ? resolve(
           {
@@ -181,6 +196,34 @@ export function listProviders(deps: ProvidersDeps, cache: ProbeCache): ProviderS
           testable: false,
         },
   ];
+
+  const runtime = new Map(providerHealthSnapshot().map((entry) => [entry.id, entry]));
+  return rows.map((row) => {
+    const health = runtime.get(row.id);
+    if (!health) return row;
+    const lastSuccess = health.lastSuccessAt ? Date.parse(health.lastSuccessAt) : NaN;
+    const lastFailure = health.lastFailureAt ? Date.parse(health.lastFailureAt) : NaN;
+    const latestFailed =
+      Number.isFinite(lastFailure) &&
+      (!Number.isFinite(lastSuccess) || lastFailure > lastSuccess);
+    return {
+      ...row,
+      ...(latestFailed
+        ? {
+            status: 'error' as const,
+            detail: health.lastFailureKind
+              ? `last request failed: ${health.lastFailureKind.replace(/_/g, ' ')}`
+              : 'last request failed',
+          }
+        : {}),
+      health: {
+        ...health,
+        freshnessMs: Number.isFinite(lastSuccess)
+          ? Math.max(0, Date.now() - lastSuccess)
+          : undefined,
+      },
+    };
+  });
 }
 
 interface ProbeResult {
@@ -212,6 +255,18 @@ export async function testProvider(id: string, deps: ProvidersDeps): Promise<Pro
   });
 
   try {
+    const webSpec = describeWebProviders(deps.config.answer).find((spec) => spec.id === id);
+    if (webSpec) {
+      if (!webSpec.provider) {
+        return finish('not_configured', `set ${webSpec.missingEnv.join(' or ')} to enable`);
+      }
+      const results = await webSpec.provider.search('beacon connectivity test', 1);
+      return finish(
+        'connected',
+        `${webSpec.label} responded${results.length > 0 ? ` with ${results.length} result` : ' without results'}`,
+      );
+    }
+
     switch (id) {
       case 'domain_lookups': {
         if (!deps.config.lookups.enabled) return finish('disabled', 'disabled in Settings');

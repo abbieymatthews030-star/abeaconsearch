@@ -2,20 +2,29 @@ import * as cheerio from 'cheerio';
 import { DEFAULT_USER_AGENT, type AnswerConfig } from '../../config.js';
 import { fetchWithTimeout } from '../../http.js';
 import { createDeepKeylessProviders } from './deep-web.js';
+import { createLongtailProviders } from './longtail-web.js';
 
 export interface WebProviderSpec {
   id: string;
   label: string;
   missingEnv: string[];
   provider: WebSearchProvider | null;
-  /** `fast` for everyday search; `deep` for scholarly / archive sources. */
-  tier: 'fast' | 'deep';
+  /**
+   * `fast` for everyday search; `deep` for scholarly / archive sources;
+   * `longtail` for deep-mode Wayback / Common Crawl / HN / Reddit / Marginalia.
+   */
+  tier: 'fast' | 'deep' | 'longtail';
 }
 
 export interface WebResult {
   title: string;
   url: string;
   snippet?: string;
+  /** ISO publication/capture date when the provider supplies one. */
+  publishedAt?: string;
+  language?: string;
+  region?: string;
+  fileType?: string;
 }
 
 export interface WebSearchProvider {
@@ -65,14 +74,29 @@ export class BraveSearchProvider implements WebSearchProvider {
     });
     if (!response.ok) throw new Error(`Brave Search returned HTTP ${response.status}`);
     const body = (await response.json()) as {
-      web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
+      web?: {
+        results?: Array<{
+          title?: string;
+          url?: string;
+          description?: string;
+          language?: string;
+        }>;
+      };
     };
     return (body.web?.results ?? [])
-      .filter((r): r is { title?: string; url: string; description?: string } => Boolean(r.url))
+      .filter(
+        (r): r is {
+          title?: string;
+          url: string;
+          description?: string;
+          language?: string;
+        } => Boolean(r.url),
+      )
       .map((r) => ({
         title: stripTags(r.title ?? r.url),
         url: r.url,
         snippet: r.description ? stripTags(r.description) : undefined,
+        ...(r.language ? { language: r.language } : {}),
       }));
   }
 }
@@ -111,14 +135,29 @@ export class TavilySearchProvider implements WebSearchProvider {
     });
     if (!response.ok) throw new Error(`Tavily returned HTTP ${response.status}`);
     const body = (await response.json()) as {
-      results?: Array<{ title?: string; url?: string; content?: string }>;
+      results?: Array<{
+        title?: string;
+        url?: string;
+        content?: string;
+        published_date?: string;
+      }>;
     };
     return (body.results ?? [])
-      .filter((r): r is { title?: string; url: string; content?: string } => Boolean(r.url))
+      .filter(
+        (
+          r,
+        ): r is {
+          title?: string;
+          url: string;
+          content?: string;
+          published_date?: string;
+        } => Boolean(r.url),
+      )
       .map((r) => ({
         title: stripTags(r.title ?? r.url),
         url: r.url,
         snippet: r.content ? stripTags(r.content) : undefined,
+        ...(r.published_date ? { publishedAt: r.published_date } : {}),
       }));
   }
 }
@@ -153,15 +192,33 @@ export class SearxngProvider implements WebSearchProvider {
     });
     if (!response.ok) throw new Error(`SearXNG returned HTTP ${response.status}`);
     const body = (await response.json()) as {
-      results?: Array<{ title?: string; url?: string; content?: string }>;
+      results?: Array<{
+        title?: string;
+        url?: string;
+        content?: string;
+        publishedDate?: string;
+        language?: string;
+      }>;
     };
     return (body.results ?? [])
-      .filter((r): r is { title?: string; url: string; content?: string } => Boolean(r.url))
+      .filter(
+        (
+          r,
+        ): r is {
+          title?: string;
+          url: string;
+          content?: string;
+          publishedDate?: string;
+          language?: string;
+        } => Boolean(r.url),
+      )
       .slice(0, limit)
       .map((r) => ({
         title: stripTags(r.title ?? r.url),
         url: r.url,
         snippet: r.content ? stripTags(r.content) : undefined,
+        ...(r.publishedDate ? { publishedAt: r.publishedDate } : {}),
+        ...(r.language ? { language: r.language } : {}),
       }));
   }
 }
@@ -419,6 +476,7 @@ export class WikipediaProvider implements WebSearchProvider {
         title: hit.title,
         url: `https://en.wikipedia.org/wiki/${encodeURIComponent(hit.title.replace(/ /g, '_'))}`,
         snippet: hit.snippet ? stripTags(hit.snippet) : undefined,
+        language: 'en',
       }));
   }
 }
@@ -446,6 +504,14 @@ export function describeWebProviders(
   const duckduckgo = new DuckDuckGoProvider(providerConfig);
   const wikipedia = new WikipediaProvider(providerConfig);
   const deep = createDeepKeylessProviders(providerConfig);
+  const longtail = createLongtailProviders(
+    {
+      timeoutMs: config.fetchTimeoutMs,
+      fetchImpl,
+      marginaliaApiKey: config.longtail.marginaliaApiKey,
+    },
+    config.longtail,
+  );
   const keylessMissing = ['BEACON_KEYLESS_WEB_SEARCH=1'];
   return [
     {
@@ -496,6 +562,13 @@ export function describeWebProviders(
       missingEnv: keylessMissing,
       provider: keyless ? provider : null,
       tier: 'deep' as const,
+    })),
+    ...longtail.map((provider) => ({
+      id: provider.name.toLowerCase().replace(/\s+/g, '_'),
+      label: provider.name,
+      missingEnv: keylessMissing,
+      provider: keyless ? provider : null,
+      tier: 'longtail' as const,
     })),
   ];
 }

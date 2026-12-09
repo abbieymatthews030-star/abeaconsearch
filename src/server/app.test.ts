@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { loadConfig } from '../core/config.js';
 import { createLogger } from '../core/logger.js';
 import { PersistentEngine } from '../core/store.js';
+import { resetProviderRuntime, runResilient } from '../core/search/provider-runtime.js';
 import { buildApp } from './app.js';
 
 const ADMIN_TOKEN = 'test-admin-token';
@@ -331,6 +332,33 @@ describe('HTTP API', () => {
     });
   });
 
+  it('supports deep mode and its legacy alias on the universal query endpoint', async () => {
+    for (const params of ['mode=deep', 'deep=1']) {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/query?q=research&web=off&sourceType=forum&${params}`,
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        query: 'research',
+        mode: 'deep',
+        sourceTypeFacets: {},
+      });
+    }
+  });
+
+  it('validates search filter values', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/query?q=report&web=off&dateFrom=12-01-2026&region=Great-Britain',
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().issues.some((issue: { path: string[] }) => issue.path.includes('dateFrom'))).toBe(
+      true,
+    );
+  });
+
   it('weaves an answer from the local index and cites its sources', async () => {
     await app.inject({
       method: 'POST',
@@ -431,6 +459,34 @@ describe('HTTP API', () => {
     expect(missing.statusCode).toBe(404);
   });
 
+  it('returns spelling corrections through local search and autocomplete', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/documents',
+      payload: {
+        id: 'crawler-guide',
+        title: 'Crawler guide',
+        body: 'A guide to crawling websites.',
+        tags: ['docs'],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+
+    const search = await app.inject({
+      method: 'GET',
+      url: '/api/search?q=crawlr&fuzzy=false',
+    });
+    expect(search.statusCode).toBe(200);
+    expect(search.json().suggestion).toBe('crawler');
+
+    const suggestions = await app.inject({
+      method: 'GET',
+      url: '/api/suggest?q=crawlr',
+    });
+    expect(suggestions.statusCode).toBe(200);
+    expect(suggestions.json().suggestions).toContain('crawler');
+  });
+
   it('rejects invalid input with 400 and issue details', async () => {
     const res = await app.inject({
       method: 'POST',
@@ -489,6 +545,8 @@ describe('HTTP API', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.body).toContain('Beacon Search API is running');
+    expect(res.body).toContain('noindex');
+    expect(res.headers['x-robots-tag']).toContain('noindex');
   });
 
   it('honours ?fuzzy=false in the query string (not a truthy string)', async () => {
@@ -513,10 +571,88 @@ describe('HTTP API', () => {
     const body = res.json();
     expect(body.valid).toBe(true);
     expect(body.format).toBe('current');
+    expect(body.country).toEqual({ code: 'GB', name: 'United Kingdom' });
     expect(body.region.office).toBe('Wimbledon');
     expect(body.summary.status).toBe('ok');
     const vehicleCheck = body.checks.find((c: { id: string }) => c.id === 'dvla-record');
     expect(vehicleCheck.status).toBe('skipped');
+  });
+
+  it('lists plate countries and checks a non-UK plate', async () => {
+    const list = await app.inject({ method: 'GET', url: '/api/plate/countries' });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().defaultCountry).toBe('GB');
+    expect(list.json().countries.some((c: { code: string }) => c.code === 'FR')).toBe(true);
+
+    const fr = await app.inject({
+      method: 'POST',
+      url: '/api/plate/check',
+      payload: { plate: 'AB-123-CD', country: 'FR', vehicle: false, mot: false },
+    });
+    expect(fr.statusCode).toBe(200);
+    expect(fr.json()).toMatchObject({
+      valid: true,
+      format: 'fr-siv',
+      country: { code: 'FR', name: 'France' },
+    });
+
+    const badCountry = await app.inject({
+      method: 'POST',
+      url: '/api/plate/check',
+      payload: { plate: 'AB12CDE', country: 'ZZ' },
+    });
+    expect(badCountry.statusCode).toBe(400);
+  });
+
+  it('routes country-prefixed plate queries through the selected decoder', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/query?q=plate%20FR%20AB-123-CD&web=off',
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      kind: 'plate',
+      primary: {
+        kind: 'plate',
+        data: {
+          valid: true,
+          format: 'fr-siv',
+          country: { code: 'FR', name: 'France' },
+        },
+      },
+    });
+  });
+
+  it('answers caller-network intent with request context and explicit limits', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/query?q=What%20is%20my%20IP%20address&web=off',
+      headers: { 'x-forwarded-for': '203.0.113.7' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      intent: 'network',
+      kind: 'network',
+      primary: {
+        kind: 'network',
+        connected: true,
+        clientIp: '203.0.113.7',
+      },
+    });
+    expect(res.json().primary.notes.join(' ')).toMatch(/cannot determine.*Wi-Fi/i);
+  });
+
+  it('accepts the country on the direct GET plate endpoint', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/plate/241D12345?country=IE&vehicle=false&mot=false',
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      valid: true,
+      format: 'ie-current',
+      country: { code: 'IE', name: 'Ireland' },
+    });
   });
 
   it('rejects a malformed plate as invalid, not "fail"', async () => {
@@ -578,6 +714,9 @@ describe('HTTP API', () => {
         'domain_lookups',
         'dvla_vehicle',
         'dvsa_mot',
+        'brave',
+        'duckduckgo',
+        'wayback_machine',
         'answer_web_search',
         'answer_llm',
       ]),
@@ -585,6 +724,22 @@ describe('HTTP API', () => {
     const dvla = res.json().providers.find((p: { id: string }) => p.id === 'dvla_vehicle');
     expect(dvla.status).toBe('not_configured');
     expect(dvla.testable).toBe(false);
+  });
+
+  it('surfaces fan-out health on the matching provider row', async () => {
+    resetProviderRuntime();
+    await runResilient('duckduckgo', async () => [], { key: 'health-test' });
+    const res = await app.inject({ method: 'GET', url: '/api/providers' });
+    const duckduckgo = res.json().providers.find((p: { id: string }) => p.id === 'duckduckgo');
+    expect(duckduckgo.health).toMatchObject({
+      attempts: 1,
+      successes: 1,
+      failures: 0,
+      rateLimits: 0,
+    });
+    expect(duckduckgo.health.latency.count).toBe(1);
+    expect(typeof duckduckgo.health.lastSuccessAt).toBe('string');
+    resetProviderRuntime();
   });
 
   it('404s testing an unknown provider and 400s a non-testable one', async () => {
@@ -669,7 +824,8 @@ describe('SPA deep links, metadata and HTML 404s', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.body).toContain('<title>About Beacon Search</title>');
-    expect(res.body).toContain('content="index,follow"');
+    expect(res.body).toContain('content="noindex,nofollow,noarchive,nosnippet"');
+    expect(res.headers['x-robots-tag']).toContain('noindex');
     expect(res.body).toContain('<link rel="canonical" href="https://example.test/about" />');
   });
 
@@ -681,7 +837,7 @@ describe('SPA deep links, metadata and HTML 404s', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('<title>Search · Beacon Search</title>');
-    expect(res.body).toContain('content="noindex,follow"');
+    expect(res.body).toContain('content="noindex,nofollow,noarchive,nosnippet"');
     expect(res.body).toContain('<link rel="canonical" href="https://example.test/" />');
   });
 

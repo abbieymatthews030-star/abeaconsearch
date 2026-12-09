@@ -25,6 +25,7 @@ function envelope(
     intent: 'general',
     outcome: options.outcome ?? 'results',
     synthesis: 'possible',
+    mode: 'normal',
     local: {
       query,
       total: 0,
@@ -51,6 +52,8 @@ function envelope(
       },
     ],
     actions: [],
+    rewrites: [],
+    sourceTypeFacets: {},
   };
 }
 
@@ -70,9 +73,15 @@ async function submitSearch(page: Page, query: string): Promise<void> {
 test('deep links get page metadata, client navigation updates the URL, and unknown pages are HTML 404s', async ({
   page,
 }) => {
-  await page.goto('/about');
+  const about = await page.goto('/about');
   await expect(page).toHaveTitle('About Beacon Search');
   await expect(page.getByRole('heading', { name: 'About Beacon Search' })).toBeVisible();
+  expect(about?.headers()['x-robots-tag']).toContain('noindex');
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+
+  const robots = await page.request.get('/robots.txt');
+  expect(await robots.text()).toContain('Disallow: /');
+  expect(await robots.text()).not.toContain('Sitemap:');
 
   const siteNav = page.getByRole('navigation', { name: 'Site' });
   await siteNav.getByRole('button', { name: 'Privacy' }).click();
@@ -228,6 +237,24 @@ test('partial results are labelled and provider failures stay visible', async ({
   await expect(page.locator('.source-status__chip--rate_limited')).toContainText('rate-limited');
 });
 
+test('empty searches offer useful did-you-mean rewrites', async ({ page }) => {
+  await page.route('**/api/query*', async (route) => {
+    const base = envelope('seach goverment report', {
+      titles: [],
+      outcome: 'empty',
+    });
+    await fulfillJson(route, {
+      ...base,
+      rewrites: ['search government report'],
+    });
+  });
+
+  await page.goto('/');
+  await submitSearch(page, 'seach goverment report');
+  await expect(page.getByText('Did you mean:', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'search government report' })).toBeVisible();
+});
+
 test('Tor mode reports a disabled instance instead of hanging', async ({ page }) => {
   await page.goto('/');
   const tor = page.getByRole('button', { name: 'Tor', exact: true });
@@ -236,9 +263,117 @@ test('Tor mode reports a disabled instance instead of hanging', async ({ page })
   await expect(page.getByRole('status').filter({ hasText: /Tor is disabled/ })).toBeVisible();
 });
 
+test('Tor mode keeps onion fallbacks and chrome readable', async ({ page }) => {
+  await page.route('**/api/query*', async (route) => {
+    const base = envelope('privacy');
+    await fulfillJson(route, {
+      ...base,
+      total: 1,
+      results: [
+        {
+          ...base.results[0]!,
+          id: 'tor:privacy',
+          title: 'Privacy Guides (onion)',
+          url: `/api/tor/browse?url=${encodeURIComponent('http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/')}`,
+          domain: '2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion',
+          provider: 'Tor directory',
+          tags: ['onion', 'tor'],
+        },
+      ],
+    });
+  });
+
+  await page.goto('/');
+  const tor = page.getByRole('button', { name: 'Tor', exact: true });
+  await tor.click();
+  await expect(page.getByText(/directory links remain visible if SOCKS is offline/i)).toBeVisible();
+  const headerBackground = await page
+    .locator('.app__header')
+    .evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(headerBackground).toBe('rgba(0, 0, 0, 0)');
+
+  await submitSearch(page, 'privacy');
+  const onion = page.locator('.result__url a');
+  await expect(onion).toBeVisible();
+  await expect(onion).toHaveAttribute('href', /\/api\/tor\/browse\?url=/);
+});
+
 test('a plate query renders the plate card from the offline checker', async ({ page }) => {
   await page.goto('/');
   await submitSearch(page, 'plate LA51ABC');
   await expect(page.locator('.plate__mark')).toHaveText('LA51 ABC');
   await expect(page.locator('.primary-card--plate')).toBeVisible();
+});
+
+test('a country-prefixed plate query uses the selected worldwide decoder', async ({ page }) => {
+  await page.goto('/');
+  await submitSearch(page, 'plate FR AB-123-CD');
+  const card = page.locator('.primary-card--plate');
+  await expect(card.locator('.plate__mark')).toHaveText('AB-123-CD');
+  await expect(card.locator('.plate__facts')).toContainText('France (FR)');
+  await expect(card.locator('.checks')).toContainText('Matches the France fr-siv plate format');
+});
+
+test('natural-language network queries show request context without host claims', async ({ page }) => {
+  await page.goto('/');
+  await submitSearch(page, 'What is my IP address');
+  const card = page.locator('.primary-card--network');
+  await expect(card).toContainText('Visible IP to Beacon');
+  await expect(card).toContainText('Connected to Beacon');
+  await expect(card).toContainText(/cannot determine.*Wi-Fi/i);
+});
+
+test('search filters are sent to the API and show result metadata', async ({ page }) => {
+  let lastUrl = '';
+  await page.route('**/api/query*', async (route) => {
+    lastUrl = route.request().url();
+    const base = envelope('official report');
+    await fulfillJson(route, {
+      ...base,
+      results: [
+        {
+          ...base.results[0]!,
+          id: 'official-report',
+          title: 'Official report',
+          url: 'https://www.gov.uk/report.pdf',
+          domain: 'gov.uk',
+          provider: 'Mock official',
+          publishedAt: '2026-12-05',
+          language: 'en',
+          region: 'GB',
+          fileType: 'pdf',
+          sourceType: 'official',
+        },
+      ],
+    });
+  });
+
+  await page.goto('/');
+  await submitSearch(page, 'official report');
+  await page.getByText('Search filters', { exact: true }).click();
+  const filters = page.locator('.search__filters');
+  await filters.getByLabel('Filter start date').fill('2026-12-01');
+  await filters.getByLabel('Filter end date').fill('2026-12-31');
+  await filters.getByLabel('Recency filter').selectOption('month');
+  await filters.getByLabel('Language filter').selectOption('en');
+  await filters.getByLabel('Region filter').selectOption('GB');
+  await filters.getByLabel('File type filter').selectOption('pdf');
+
+  await expect
+    .poll(() => {
+      const url = new URL(lastUrl);
+      return [
+        url.searchParams.get('dateFrom'),
+        url.searchParams.get('dateTo'),
+        url.searchParams.get('recency'),
+        url.searchParams.get('language'),
+        url.searchParams.get('region'),
+        url.searchParams.get('fileType'),
+      ];
+    })
+    .toEqual(['2026-12-01', '2026-12-31', 'month', 'en', 'GB', 'pdf']);
+  const result = page.locator('.result').filter({ hasText: 'Official report' });
+  await expect(result).toContainText('PDF');
+  await expect(result).toContainText('GB');
+  await expect(result).toContainText('en');
 });

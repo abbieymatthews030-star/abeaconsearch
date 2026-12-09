@@ -76,6 +76,10 @@ Optional env vars (also set by the public `.env` example):
 | `BEACON_SITE_URL`  | Canonical `https://…` origin reported by `/api/health` and shown in the UI |
 | `BEACON_SITE_NAME` | Product name (default `Beacon Search`)                                     |
 
+Beacon is not intended to be indexed by Google, Bing, or other crawlers. Its
+HTML metadata, `robots.txt`, Fastify headers, and Caddy proxy all request
+`noindex`; users still receive live open-web results inside Beacon.
+
 ## 5. Update and back up
 
 ```sh

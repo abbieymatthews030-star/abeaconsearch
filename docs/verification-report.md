@@ -47,8 +47,8 @@ with read-only `curl` requests only (no admin/write calls):
   `Referrer-Policy` and `Permissions-Policy`; the HTML references no Google
   Fonts (count 0).
 - `/about` serves rendered shell HTML with its own `<title>`,
-  `robots=index,follow` and canonical; `/search` is `noindex,follow` with
-  canonical `/`; `/docs` 301s to `/about`.
+  noindex/noarchive/nosnippet robots metadata and canonical; `/search`
+  shares the same crawler opt-out with canonical `/`; `/docs` 301s to `/about`.
 - `/not-a-page` with `Accept: text/html` returns a themed HTML 404;
   `/api/not-a-page` returns JSON. `/www` 308s to the apex. `robots.txt` and
   `sitemap.xml` are served.

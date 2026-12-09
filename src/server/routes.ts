@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { AnswerBusyError, type AnswerService } from '../core/answer/index.js';
@@ -10,7 +11,7 @@ import { lookupDomain } from '../core/lookups/domain.js';
 import { lookupIp } from '../core/lookups/ip.js';
 import { endpointLatency } from '../core/metrics.js';
 import type { PlateChecker } from '../core/plate/checker.js';
-import { plateCheckToDocument } from '../core/plate/index.js';
+import { listCountries, normalizeCountryCode, plateCheckToDocument } from '../core/plate/index.js';
 import { ProbeCache, listProviders, testProvider } from '../core/providers.js';
 import {
   classifyQuery,
@@ -41,15 +42,34 @@ import {
   suggestQuerySchema,
 } from '../core/types.js';
 
+const countryParam = z
+  .string()
+  .min(2)
+  .max(32)
+  .optional()
+  .transform((value, ctx) => {
+    if (value === undefined || value.trim() === '') return undefined;
+    const normalized = normalizeCountryCode(value);
+    if (!normalized) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Unknown plate country "${value}". Use an ISO 3166-1 alpha-2 code (e.g. GB, US, DE, AU).`,
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  });
+
 const plateCheckQuerySchema = z.object({
   vehicle: booleanParam(true),
   mot: booleanParam(true),
   index: optionalBooleanParam,
   referenceDate: z.string().datetime().optional(),
+  country: countryParam,
 });
 
 const plateCheckBodySchema = plateCheckQuerySchema.extend({
-  plate: z.string().min(1).max(16),
+  plate: z.string().min(1).max(24),
 });
 
 const idParam = z.object({ id: z.string().min(1) });
@@ -135,6 +155,7 @@ async function runTorQuery(
       intent: 'general',
       outcome: 'unconfigured',
       synthesis: 'not_applicable',
+      mode: 'normal',
       local: emptyLocal,
       results: [],
       total: 0,
@@ -152,6 +173,8 @@ async function runTorQuery(
         },
       ],
       actions: [],
+      rewrites: [],
+      sourceTypeFacets: {},
       kind: 'general',
       primary: null,
     };
@@ -181,6 +204,7 @@ async function runTorQuery(
     intent: 'general',
     outcome: failed ? 'error' : partial ? 'partial' : page.length > 0 ? 'results' : 'empty',
     synthesis: 'not_applicable',
+    mode: 'normal',
     local: emptyLocal,
     results: page,
     total: display.length,
@@ -198,6 +222,8 @@ async function runTorQuery(
       },
     ],
     actions: [],
+    rewrites: [],
+    sourceTypeFacets: {},
     kind: 'general',
     primary: null,
   };
@@ -262,6 +288,7 @@ async function resolvePrimary(
   config: Config,
   plateChecker: PlateChecker,
   engine: PersistentEngine,
+  clientIp?: string,
 ): Promise<PrimaryResult | null> {
   switch (classified.kind) {
     case 'domain':
@@ -282,6 +309,21 @@ async function resolvePrimary(
             data: await lookupIp(classified.value, { timeoutMs: config.lookups.timeoutMs }),
           }
         : { kind: 'ip', ip: classified.value, enabled: false };
+    case 'network': {
+      const normalized = clientIp
+        ?.replace(/^\[|\]$/g, '')
+        .replace(/^::ffff:/i, '')
+        .split('%')[0];
+      return {
+        kind: 'network',
+        connected: true,
+        ...(normalized && isIP(normalized) ? { clientIp: normalized } : {}),
+        notes: [
+          'This request reached Beacon, so a network connection is active.',
+          'A server cannot determine your Wi-Fi SSID, local LAN address, DNS resolver, or device hostname from an HTTP request.',
+        ],
+      };
+    }
     case 'calculation':
       try {
         return {
@@ -298,6 +340,7 @@ async function resolvePrimary(
       }
     case 'plate': {
       const data = await plateChecker.check(classified.value, {
+        country: classified.country,
         includeVehicleData: true,
         includeMotHistory: true,
       });
@@ -432,8 +475,8 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       .optional()
       .transform((v): 'auto' | 'off' | 'force' => {
         if (v === undefined) return 'auto';
-        // Boolean true / "true" / "on" / "1" mean "search the web", i.e. force —
-        // not auto (which often skips web when the local index already matched).
+        // `auto` is live-web-on by default; only an explicit off value opts out.
+        // Boolean true / the force aliases select the same always-on behavior.
         if (typeof v === 'boolean') return v ? 'force' : 'off';
         const s = v.trim().toLowerCase();
         if (s === 'force' || s === 'true' || s === 'on' || s === '1') return 'force';
@@ -442,12 +485,31 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         return 'auto';
       });
 
+    const searchModeSchema = z
+      .union([z.string(), z.boolean()])
+      .optional()
+      .transform((v): 'normal' | 'deep' => {
+        if (v === undefined) return 'normal';
+        if (typeof v === 'boolean') return v ? 'deep' : 'normal';
+        const s = v.trim().toLowerCase();
+        if (s === 'deep' || s === 'true' || s === 'on' || s === '1') return 'deep';
+        return 'normal';
+      });
+
+    const sourceTypeSchema = z
+      .enum(['forum', 'archive', 'official', 'news', 'blog', 'academic'])
+      .optional();
+
     const universalQuerySchema = searchQuerySchema.extend({
       web: webModeSchema,
       tor: booleanParam(false),
       preferPrimarySources: booleanParam(false),
       seekCounterEvidence: booleanParam(false),
       searchArchives: booleanParam(false),
+      mode: searchModeSchema,
+      /** Alias for `mode=deep` so `?deep=1` also works. */
+      deep: booleanParam(false),
+      sourceType: sourceTypeSchema,
     });
 
     // --- Universal query ------------------------------------------------------
@@ -486,6 +548,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         searchArchives: query.searchArchives,
       };
       const hasInvestigationOption = Object.values(investigation).some(Boolean);
+      const mode = query.mode === 'deep' || query.deep ? 'deep' : 'normal';
 
       // Plate primary may upsert into the index — keep that after search so
       // this response never races a half-written plate-check document. Other
@@ -497,18 +560,26 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         config: config.answer,
         web: query.web,
         investigation: hasInvestigationOption ? investigation : undefined,
+        mode,
+        sourceType: query.sourceType,
       });
       const note = classified.ambiguous
         ? { ambiguous: true, ...(classified.note ? { queryNote: classified.note } : {}) }
         : {};
       if (classified.kind === 'plate') {
         const envelope = await searchPromise;
-        const primary = await resolvePrimary(classified, config, plateChecker, engine);
+        const primary = await resolvePrimary(
+          classified,
+          config,
+          plateChecker,
+          engine,
+          request.ip,
+        );
         return finish({ ...envelope, kind: classified.kind, primary, ...note });
       }
       const [envelope, primary] = await Promise.all([
         searchPromise,
-        resolvePrimary(classified, config, plateChecker, engine),
+        resolvePrimary(classified, config, plateChecker, engine, request.ip),
       ]);
 
       return finish({ ...envelope, kind: classified.kind, primary, ...note });
@@ -722,6 +793,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
     // --- Number plate checker -------------------------------------------------
     const runPlateCheck = async (plate: string, query: z.infer<typeof plateCheckQuerySchema>) => {
       const check = await plateChecker.check(plate, {
+        country: query.country,
         includeVehicleData: query.vehicle,
         includeMotHistory: query.mot,
         referenceDate: query.referenceDate,
@@ -733,8 +805,13 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       return check;
     };
 
+    app.get('/plate/countries', async () => ({
+      defaultCountry: plateChecker.capabilities.defaultCountry,
+      countries: listCountries(),
+    }));
+
     app.get('/plate/:plate', async (request) => {
-      const { plate } = z.object({ plate: z.string().min(1).max(16) }).parse(request.params);
+      const { plate } = z.object({ plate: z.string().min(1).max(24) }).parse(request.params);
       const query = plateCheckQuerySchema.parse(request.query);
       return runPlateCheck(plate, query);
     });

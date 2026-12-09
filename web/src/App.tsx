@@ -16,7 +16,9 @@ import {
   type ImageSearchResponse,
   type IpPrimary,
   type InvestigationOptions,
+  type NetworkPrimary,
   type PlateCheck,
+  type PlateCountryInfo,
   type PrimaryResult,
   type ProviderStatus,
   type QueryKind,
@@ -124,6 +126,7 @@ const TRUST_LABEL: Record<TrustTier, string> = {
 const KIND_LABEL: Record<string, string> = {
   domain: 'domain',
   ip: 'ip address',
+  network: 'network',
   calculation: 'calculation',
   plate: 'plate check',
   general: 'search',
@@ -188,7 +191,14 @@ interface HistoryEntry {
   at: string;
 }
 
-const VALID_KINDS = new Set<QueryKind>(['domain', 'ip', 'calculation', 'plate', 'general']);
+const VALID_KINDS = new Set<QueryKind>([
+  'domain',
+  'ip',
+  'network',
+  'calculation',
+  'plate',
+  'general',
+]);
 
 function loadHistory(): HistoryEntry[] {
   try {
@@ -357,40 +367,42 @@ const TAB_PATHS: Record<Tab, string> = {
   settings: '/settings',
 };
 
+const NOINDEX = 'noindex,nofollow,noarchive,nosnippet';
+
 const TAB_META: Record<Tab, { title: string; description: string; robots: string }> = {
   search: {
     title: 'Search · {site}',
     description:
       'Search the live web across 13 keyless sources at once and get cited answers. No account required.',
-    robots: 'noindex,follow',
+    robots: NOINDEX,
   },
   images: {
     title: 'Images · {site}',
     description:
       'Search openly licensed images from Wikimedia Commons and Openverse. No account or API key required.',
-    robots: 'index,follow',
+    robots: NOINDEX,
   },
   history: {
     title: 'Search history · {site}',
     description: 'Your search history is stored only in this browser.',
-    robots: 'noindex,follow',
+    robots: NOINDEX,
   },
   about: {
     title: 'About {site}',
     description:
       '{site} is an open-source metasearch engine with real-time multi-source results, cited answers, and no ads or account.',
-    robots: 'index,follow',
+    robots: NOINDEX,
   },
   privacy: {
     title: 'Privacy · {site}',
     description:
       'What {site} stores, which third-party requests a query makes, and what Tor mode does and does not hide.',
-    robots: 'index,follow',
+    robots: NOINDEX,
   },
   settings: {
     title: 'Settings · {site}',
     description: 'Appearance, search, source and privacy settings.',
-    robots: 'noindex,follow',
+    robots: NOINDEX,
   },
 };
 
@@ -817,12 +829,24 @@ function SearchView({
   const prefix = clientSettings.values.prefix !== false;
   const webModeRaw = String(clientSettings.values.webMode ?? 'auto');
   const webMode = webModeRaw === 'off' || webModeRaw === 'force' ? webModeRaw : 'auto';
+  const deepMode = clientSettings.values.deepMode === true;
   const directAnswers = health?.answer.autoAnswer ?? true;
   const citationsVisible = clientSettings.values.citationsVisible !== false;
   const region = clientSettings.values.region;
   const freshness = clientSettings.values.freshness === true;
   const sort: SearchSort = freshness ? 'newest' : 'relevance';
 
+  const [activeSourceType, setActiveSourceType] = useState<
+    'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic' | undefined
+  >();
+  const [resultFilters, setResultFilters] = useState<{
+    dateFrom?: string;
+    dateTo?: string;
+    language?: string;
+    region?: string;
+    fileType?: string;
+    recency?: 'day' | 'week' | 'month' | 'year';
+  }>({});
   const [page, setPage] = useState(0);
   const [investigation, setInvestigation] = useState<InvestigationOptions>({
     preferPrimarySources: false,
@@ -926,7 +950,15 @@ function SearchView({
     setAnswerError(null);
     setAnswerRequested(false);
     setAnswerLoading(false);
-    if (torMode || !answersEnabled || !directAnswers || !answerQuery || !searchReady) return;
+    if (
+      torMode ||
+      !answersEnabled ||
+      !directAnswers ||
+      !answerQuery ||
+      !searchReady ||
+      (result?.query === answerQuery && result.kind === 'network')
+    )
+      return;
     runAnswer(answerQuery, false, citedUrls);
     // citedUrls is derived from `result`; depending on the array identity would refetch every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -934,7 +966,19 @@ function SearchView({
 
   useEffect(() => {
     setPage(0);
-  }, [query, sort, searchMode, fuzzy, allowPartialMatch, prefix, torMode, webMode]);
+  }, [
+    query,
+    activeSourceType,
+    resultFilters,
+    sort,
+    searchMode,
+    fuzzy,
+    allowPartialMatch,
+    prefix,
+    torMode,
+    webMode,
+    deepMode,
+  ]);
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -974,6 +1018,9 @@ function SearchView({
           web: webParam,
           tor: torMode || undefined,
           investigation: Object.values(investigation).some(Boolean) ? investigation : undefined,
+          mode: deepMode ? 'deep' : undefined,
+          sourceType: activeSourceType,
+          ...resultFilters,
         },
         controller.signal,
       )
@@ -1002,7 +1049,10 @@ function SearchView({
     allowPartialMatch,
     prefix,
     investigation,
+    activeSourceType,
+    resultFilters,
     webMode,
+    deepMode,
     torMode,
     retryNonce,
   ]);
@@ -1067,6 +1117,23 @@ function SearchView({
   const totalPages = currentResult
     ? Math.max(1, Math.ceil(currentResult.total / resultsPerPage))
     : 1;
+  const facetSourceTypes = useMemo(
+    () =>
+      currentResult?.sourceTypeFacets
+        ? Object.entries(currentResult.sourceTypeFacets)
+            .filter((row): row is [string, number] => typeof row[1] === 'number')
+            .sort((a, b) => b[1] - a[1])
+        : [],
+    [currentResult?.sourceTypeFacets],
+  );
+
+  const failedProviders = useMemo(
+    () =>
+      (currentResult?.diagnostics ?? []).filter((item) =>
+        ['error', 'failed', 'rate_limited'].includes(item.status),
+      ),
+    [currentResult?.diagnostics],
+  );
   // Always show the answer card when we have prose — including knowledge
   // fallbacks (confidence "none") and the narrow deny-list response.
   const answerHasProse = Boolean(
@@ -1153,6 +1220,18 @@ function SearchView({
       <button type="submit" className="search__submit" disabled={!input.trim()}>
         Search
       </button>
+      {!torMode && (
+        <button
+          type="button"
+          className={deepMode ? 'chip chip--active search__deep' : 'chip search__deep'}
+          aria-pressed={deepMode}
+          disabled={webMode === 'off'}
+          title="Also search Wayback, Common Crawl, Hacker News, Reddit, and Marginalia"
+          onClick={() => clientSettings.setValue('deepMode', !deepMode)}
+        >
+          {deepMode ? 'Deep on' : 'Deep'}
+        </button>
+      )}
       {suggestOpen && input.trim().length >= 2 && suggestions.length > 0 && (
         <ul className="suggest" role="listbox" id="search-suggest-list">
           {suggestions.map((suggestion: SearchSuggestion, i) => (
@@ -1255,7 +1334,9 @@ function SearchView({
           <h1 className="hero__brand">{siteName}</h1>
           {searchForm}
           {investigationControls}
-          <p className="hero__hint">No account required</p>
+          <p className="hero__hint">
+            {torMode ? 'Tor mode on · directory links remain visible if SOCKS is offline' : 'No account required'}
+          </p>
         </div>
       </section>
     );
@@ -1303,6 +1384,7 @@ function SearchView({
           )}
           <details className="search__details">
             <summary>Search details</summary>
+            <p>Mode: {currentResult.mode}</p>
             <p>
               Sources tried:{' '}
               {currentResult.attempted.length > 0 ? currentResult.attempted.join(', ') : 'none'}
@@ -1366,6 +1448,161 @@ function SearchView({
         </p>
       )}
 
+      {facetSourceTypes.length > 0 && (
+        <div className="chips chips--facets" aria-label="Filter by source type">
+          {facetSourceTypes.map(([type, count]) => (
+            <button
+              key={type}
+              type="button"
+              className={activeSourceType === type ? 'chip chip--active' : 'chip'}
+              onClick={() =>
+                setActiveSourceType((prev) =>
+                  prev === type
+                    ? undefined
+                    : (type as 'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic'),
+                )
+              }
+            >
+              {type} <span className="chip__count">{formatCount(count, region)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!torMode && query.trim() && (
+        <details className="search__filters">
+          <summary>Search filters</summary>
+          <div className="search__filters-grid">
+            <label>
+              From
+              <input
+                type="date"
+                aria-label="Filter start date"
+                value={resultFilters.dateFrom ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    dateFrom: event.target.value || undefined,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              To
+              <input
+                type="date"
+                aria-label="Filter end date"
+                value={resultFilters.dateTo ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    dateTo: event.target.value || undefined,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              Recency
+              <select
+                aria-label="Recency filter"
+                value={resultFilters.recency ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    recency: (event.target.value ||
+                      undefined) as typeof resultFilters.recency,
+                  }))
+                }
+              >
+                <option value="">Any time</option>
+                <option value="day">Past day</option>
+                <option value="week">Past week</option>
+                <option value="month">Past month</option>
+                <option value="year">Past year</option>
+              </select>
+            </label>
+            <label>
+              Language
+              <select
+                aria-label="Language filter"
+                value={resultFilters.language ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    language: event.target.value || undefined,
+                  }))
+                }
+              >
+                <option value="">Any language</option>
+                <option value="en">English</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="es">Spanish</option>
+                <option value="it">Italian</option>
+                <option value="pt">Portuguese</option>
+                <option value="zh">Chinese</option>
+                <option value="ja">Japanese</option>
+                <option value="ko">Korean</option>
+              </select>
+            </label>
+            <label>
+              Region
+              <select
+                aria-label="Region filter"
+                value={resultFilters.region ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    region: event.target.value || undefined,
+                  }))
+                }
+              >
+                <option value="">Any region</option>
+                {['AU', 'CA', 'DE', 'FR', 'GB', 'IN', 'JP', 'US'].map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              File type
+              <select
+                aria-label="File type filter"
+                value={resultFilters.fileType ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    fileType: event.target.value || undefined,
+                  }))
+                }
+              >
+                <option value="">Any type</option>
+                {['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'csv', 'md', 'json'].map(
+                  (type) => (
+                    <option key={type} value={type}>
+                      {type.toUpperCase()}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => setResultFilters({})}
+              disabled={Object.values(resultFilters).every((value) => !value)}
+            >
+              Clear filters
+            </button>
+          </div>
+          <p className="search__filters-note">
+            Language and region use provider metadata; sources without locale metadata stay
+            visible. Date and file filters require result metadata.
+          </p>
+        </details>
+      )}
+
       <ol
         className={
           loading && result && result.query !== query.trim() ? 'results results--stale' : 'results'
@@ -1388,26 +1625,75 @@ function SearchView({
                 <span dangerouslySetInnerHTML={{ __html: hit.title }} />
               )}
             </h3>
-            {(hit.domain || hit.url) && <div className="result__url">{hit.domain || hit.url}</div>}
+            {(hit.domain || hit.url) && (
+              <div className="result__url">
+                {torMode && hit.url ? (
+                  <a
+                    href={apiUrl(hit.url)}
+                    target={openInNewTab ? '_blank' : undefined}
+                    rel="noreferrer"
+                  >
+                    {hit.domain || hit.url}
+                  </a>
+                ) : (
+                  hit.domain || hit.url
+                )}
+              </div>
+            )}
             {showSnippets && hit.snippet && (
               <p className="result__snippet" dangerouslySetInnerHTML={{ __html: hit.snippet }} />
+            )}
+            <div className="result__foot">
+              {hit.sourceType && <span className="result__source">{hit.sourceType}</span>}
+              {hit.language && <span className="result__source">{hit.language}</span>}
+              {hit.region && <span className="result__source">{hit.region}</span>}
+              {hit.fileType && <span className="result__source">{hit.fileType.toUpperCase()}</span>}
+              {hit.publishedAt && (
+                <time dateTime={hit.publishedAt}>{relativeTime(hit.publishedAt, region)}</time>
+              )}
+              <span className="result__source">
+                {hit.origin === 'web' ? `Web · ${hit.provider}` : hit.provider}
+              </span>
+              {hit.updatedAt && <span>{relativeTime(hit.updatedAt, region)}</span>}
+            </div>
+            {hit.rankReasons && hit.rankReasons.length > 0 && (
+              <p className="result__rank-reasons">Ranked for: {hit.rankReasons.join(' · ')}</p>
             )}
           </li>
         ))}
       </ol>
 
       {showEmpty && (
-        <p className="search__empty" role="status">
-          {torIssue
-            ? 'Tor search is unavailable.'
-            : currentResult?.outcome === 'unconfigured'
-              ? 'No search sources are connected.'
-              : currentResult?.outcome === 'error'
-                ? 'Search could not be completed.'
-                : currentResult?.outcome === 'partial'
-                  ? 'Some sources could not be reached; results may be incomplete.'
-                  : 'No results found.'}
-        </p>
+        <div className="search__empty" role="status">
+          <p>
+            {torIssue
+              ? 'Tor search is unavailable.'
+              : currentResult?.outcome === 'unconfigured'
+                ? 'No search sources are connected.'
+                : currentResult?.outcome === 'error'
+                  ? failedProviders.length > 0
+                    ? `Search failed: ${failedProviders.map((item) => item.label).join(', ')}.`
+                    : 'Search could not be completed.'
+                  : currentResult?.outcome === 'partial'
+                    ? 'Some sources could not be reached; results may be incomplete.'
+                    : 'No results found.'}
+          </p>
+          {currentResult?.rewrites?.length ? (
+            <div className="empty__actions">
+              <strong>Did you mean:</strong>
+              {currentResult.rewrites?.map((rewrite) => (
+                <button
+                  key={rewrite}
+                  type="button"
+                  className="chip"
+                  onClick={() => pickSuggestion(rewrite)}
+                >
+                  {rewrite}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
       )}
 
       {currentResult && currentResult.total > resultsPerPage && (
@@ -1428,7 +1714,12 @@ function SearchView({
         </div>
       )}
 
-      {answersEnabled && answerQuery && searchReady && !directAnswers && !answerRequested && (
+      {answersEnabled &&
+        answerQuery &&
+        searchReady &&
+        currentResult?.kind !== 'network' &&
+        !directAnswers &&
+        !answerRequested && (
         <button
           type="button"
           className="answer__cta"
@@ -1473,6 +1764,8 @@ function PrimaryCard({ primary }: { primary: PrimaryResult }): JSX.Element {
       return <DomainCard primary={primary} />;
     case 'ip':
       return <IpCard primary={primary} />;
+    case 'network':
+      return <NetworkCard primary={primary} />;
     case 'calculation':
       return <CalculationCard primary={primary} />;
     case 'plate':
@@ -1677,6 +1970,28 @@ function IpCard({ primary }: { primary: IpPrimary }): JSX.Element {
           </p>
         </>
       )}
+    </section>
+  );
+}
+
+function NetworkCard({ primary }: { primary: NetworkPrimary }): JSX.Element {
+  return (
+    <section className="primary-card primary-card--network">
+      <div className="primary-card__head">
+        <span className="primary-card__tag">NETWORK</span>
+        <strong className="primary-card__title">Current connection</strong>
+      </div>
+      <dl className="kv">
+        <div>
+          <dt>Visible IP to Beacon</dt>
+          <dd>{primary.clientIp ?? 'Not available'}</dd>
+        </div>
+        <div>
+          <dt>Connection</dt>
+          <dd>{primary.connected ? 'Connected to Beacon' : 'Unknown'}</dd>
+        </div>
+      </dl>
+      <p className="notice">{primary.notes.join(' ')}</p>
     </section>
   );
 }
@@ -2745,6 +3060,12 @@ function PlateReport({ report }: { report: PlateCheck }): JSX.Element {
 
       <dl className="plate__facts">
         <div>
+          <dt>Country</dt>
+          <dd>
+            {report.country?.name ?? 'United Kingdom'} ({report.country?.code ?? 'GB'})
+          </dd>
+        </div>
+        <div>
           <dt>Format</dt>
           <dd>{report.format}</dd>
         </div>
@@ -2759,9 +3080,7 @@ function PlateReport({ report }: { report: PlateCheck }): JSX.Element {
         {report.region && (
           <div>
             <dt>Region</dt>
-            <dd>
-              {report.region.office}, {report.region.region} ({report.region.country})
-            </dd>
+            <dd>{formatPlateRegion(report.region)}</dd>
           </div>
         )}
         {report.vehicle && (
@@ -2832,34 +3151,124 @@ function referenceIso(date: string): string | undefined {
   return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
 }
 
+function formatPlateRegion(region: NonNullable<PlateCheck['region']>): string {
+  const unique = [...new Set([region.office, region.region, region.country].filter(Boolean))];
+  if (unique.length <= 1) return unique[0] ?? '';
+  if (unique.length === 2) return `${unique[0]}, ${unique[1]}`;
+  return `${unique[0]}, ${unique[1]} (${unique[2]})`;
+}
+
+function usePlateCountries(): {
+  countries: PlateCountryInfo[];
+  defaultCountry: string;
+  ready: boolean;
+} {
+  const [countries, setCountries] = useState<PlateCountryInfo[]>([]);
+  const [defaultCountry, setDefaultCountry] = useState('GB');
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .plateCountries()
+      .then((res) => {
+        if (cancelled) return;
+        setCountries(res.countries);
+        setDefaultCountry(res.defaultCountry || 'GB');
+        setReady(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCountries([
+          {
+            code: 'GB',
+            name: 'United Kingdom',
+            plateLabel: 'number plate',
+            example: 'AB12 CDE',
+            placeholder: 'AB12 CDE',
+            maxInputLength: 16,
+            authority: 'DVLA / DVA',
+            liveVehicleData: true,
+            liveInspectionHistory: true,
+            summary: 'UK plates',
+          },
+        ]);
+        setReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return { countries, defaultCountry, ready };
+}
+
 function PlateOptions({
+  country,
+  countries,
   vehicle,
   mot,
   index,
   referenceDate,
+  showCountrySelect = true,
+  onCountry,
   onVehicle,
   onMot,
   onIndex,
   onReferenceDate,
 }: {
+  country: string;
+  countries: PlateCountryInfo[];
   vehicle: boolean;
   mot: boolean;
   index: boolean;
   referenceDate: string;
+  showCountrySelect?: boolean;
+  onCountry: (value: string) => void;
   onVehicle: (value: boolean) => void;
   onMot: (value: boolean) => void;
   onIndex: (value: boolean) => void;
   onReferenceDate: (value: string) => void;
 }): JSX.Element {
+  const selected = countries.find((c) => c.code === country) ?? countries[0];
+  const liveVehicle = selected?.liveVehicleData ?? false;
+  const liveMot = selected?.liveInspectionHistory ?? false;
+
   return (
     <div className="plate__opts">
+      {showCountrySelect && (
+        <label className="plate__country">
+          Country
+          <select
+            value={country}
+            onChange={(e) => onCountry(e.target.value)}
+            aria-label="Plate country"
+          >
+            {countries.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name} ({c.code})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label>
-        <input type="checkbox" checked={vehicle} onChange={(e) => onVehicle(e.target.checked)} />{' '}
-        DVLA vehicle data
+        <input
+          type="checkbox"
+          checked={vehicle}
+          disabled={!liveVehicle}
+          onChange={(e) => onVehicle(e.target.checked)}
+        />{' '}
+        {liveVehicle ? 'Live vehicle data (DVLA)' : 'Live vehicle data (not available)'}
       </label>
       <label>
-        <input type="checkbox" checked={mot} onChange={(e) => onMot(e.target.checked)} /> MOT
-        history
+        <input
+          type="checkbox"
+          checked={mot}
+          disabled={!liveMot}
+          onChange={(e) => onMot(e.target.checked)}
+        />{' '}
+        {liveMot ? 'MOT history (DVSA)' : 'Inspection history (not available)'}
       </label>
       {getAdminToken() && (
         <label>
@@ -2875,11 +3284,14 @@ function PlateOptions({
           onChange={(e) => onReferenceDate(e.target.value)}
         />
       </label>
+      {selected && <p className="plate__country-hint">{selected.summary}</p>}
     </div>
   );
 }
 
 function PlateSearchCard({ initial }: { initial: PlateCheck }): JSX.Element {
+  const { countries, defaultCountry, ready } = usePlateCountries();
+  const [country, setCountry] = useState(initial.country?.code ?? 'GB');
   const [vehicle, setVehicle] = useState(true);
   const [mot, setMot] = useState(true);
   const [index, setIndex] = useState(false);
@@ -2890,7 +3302,20 @@ function PlateSearchCard({ initial }: { initial: PlateCheck }): JSX.Element {
 
   useEffect(() => {
     setReport(initial);
+    if (initial.country?.code) setCountry(initial.country.code);
   }, [initial]);
+
+  useEffect(() => {
+    if (ready && !initial.country?.code) setCountry(defaultCountry);
+  }, [ready, defaultCountry, initial.country?.code]);
+
+  useEffect(() => {
+    const selected = countries.find((c) => c.code === country);
+    if (selected && !selected.liveVehicleData) setVehicle(false);
+    if (selected && !selected.liveInspectionHistory) setMot(false);
+    if (selected?.liveVehicleData) setVehicle(true);
+    if (selected?.liveInspectionHistory) setMot(true);
+  }, [country, countries]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2916,6 +3341,7 @@ function PlateSearchCard({ initial }: { initial: PlateCheck }): JSX.Element {
     api
       .checkPlate({
         plate: initial.input,
+        country,
         vehicle,
         mot,
         index: index && Boolean(getAdminToken()),
@@ -2930,16 +3356,20 @@ function PlateSearchCard({ initial }: { initial: PlateCheck }): JSX.Element {
     <section className="primary-card primary-card--plate">
       <form className="plate__form" onSubmit={submit}>
         <PlateOptions
+          country={country}
+          countries={countries}
           vehicle={vehicle}
           mot={mot}
           index={index}
           referenceDate={referenceDate}
+          showCountrySelect={false}
+          onCountry={setCountry}
           onVehicle={setVehicle}
           onMot={setMot}
           onIndex={setIndex}
           onReferenceDate={setReferenceDate}
         />
-        <button type="submit" className="btn" disabled={busy}>
+        <button type="submit" className="btn" disabled={busy || !ready}>
           {busy ? 'Checking…' : 'Run checks'}
         </button>
       </form>
@@ -2956,6 +3386,8 @@ function PlateView({
   onDone: () => void;
   defaultIndex?: boolean;
 }): JSX.Element {
+  const { countries, defaultCountry, ready } = usePlateCountries();
+  const [country, setCountry] = useState('GB');
   const [input, setInput] = useState('');
   const [vehicle, setVehicle] = useState(true);
   const [mot, setMot] = useState(true);
@@ -2965,9 +3397,21 @@ function PlateView({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const selected = countries.find((c) => c.code === country) ?? countries[0];
+
   useEffect(() => {
     setIndex(defaultIndex);
   }, [defaultIndex]);
+
+  useEffect(() => {
+    if (ready) setCountry(defaultCountry);
+  }, [ready, defaultCountry]);
+
+  useEffect(() => {
+    if (!selected) return;
+    setVehicle(selected.liveVehicleData);
+    setMot(selected.liveInspectionHistory);
+  }, [selected]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -2976,6 +3420,7 @@ function PlateView({
     api
       .checkPlate({
         plate: input.trim(),
+        country,
         vehicle,
         mot,
         index: index && Boolean(getAdminToken()),
@@ -2992,23 +3437,42 @@ function PlateView({
   return (
     <section className="plate">
       <form className="plate__form" onSubmit={submit}>
+        <label className="plate__country plate__country--inline">
+          <span className="visually-hidden">Country</span>
+          <select
+            className="plate__country-select"
+            value={country}
+            onChange={(e) => setCountry(e.target.value)}
+            aria-label="Plate country"
+            disabled={!ready}
+          >
+            {countries.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name} ({c.code})
+              </option>
+            ))}
+          </select>
+        </label>
         <input
           className="plate__input"
           value={input}
           onChange={(e) => setInput(e.target.value.toUpperCase())}
-          placeholder="AB12 CDE"
+          placeholder={selected?.placeholder ?? 'AB12 CDE'}
           aria-label="Registration mark"
-          maxLength={16}
+          maxLength={selected?.maxInputLength ?? 24}
         />
-        <button type="submit" className="btn" disabled={busy || input.trim() === ''}>
+        <button type="submit" className="btn" disabled={busy || !ready || input.trim() === ''}>
           {busy ? 'Checking…' : 'Run checks'}
         </button>
       </form>
       <PlateOptions
+        country={country}
+        countries={countries}
         vehicle={vehicle}
         mot={mot}
         index={index}
         referenceDate={referenceDate}
+        onCountry={setCountry}
         onVehicle={setVehicle}
         onMot={setMot}
         onIndex={setIndex}
@@ -3044,12 +3508,14 @@ function AboutView({
       )}
       <h3>What you can search</h3>
       <p>
-        The Search box is universal. Alongside the local index, Beacon classifies what you typed:
-        domains resolve via DNS + RDAP, IPs get reverse DNS + RDAP, arithmetic is evaluated
-        directly, and <code>plate &lt;reg&gt;</code> runs the number plate checker. Questions get a
-        short cited answer woven only from retrieved sources. Optional Tor mode searches onion
-        services through a SOCKS proxy. The Images tab searches openly licensed media from
-        Wikimedia Commons and Openverse.
+        The Search box is universal. Every supported query fans out across live web sources and
+        configured providers by default, while <code>/api/search</code> keeps the dedicated local
+        index separate. Natural-language questions route to the appropriate search intent; literal
+        or embedded domains and IPs get lookup cards, network questions report only what the
+        request reveals, and Beacon evaluates arithmetic, runs{' '}
+        <code>plate &lt;reg&gt;</code> or <code>plate FR &lt;reg&gt;</code> checks across supported
+        countries, and builds cited answers from retrieved sources. Optional Tor mode searches
+        onion services through a SOCKS proxy. This site asks other search engines not to index it.
       </p>
       <h3>Self-host on your domain</h3>
       <p>
@@ -3456,6 +3922,30 @@ function SourcesSection({
                         {relativeTime(p.lastCheckedAt, region)}
                       </span>
                     )}
+                    {p.health && (
+                      <div className="provider-row__health">
+                        <span>
+                          {p.health.successes}/{p.health.attempts} successful
+                        </span>
+                        <span>{p.health.failures} failures</span>
+                        <span>{p.health.rateLimits} rate limits</span>
+                        <span>
+                          p50 {Math.round(p.health.latency.p50)} ms · p95{' '}
+                          {Math.round(p.health.latency.p95)} ms
+                        </span>
+                        <span>
+                          {p.health.lastSuccessAt
+                            ? `last success ${relativeTime(p.health.lastSuccessAt, region)}`
+                            : 'no successful response yet'}
+                        </span>
+                        {p.health.lastFailureKind && p.health.lastFailureAt && (
+                          <span>
+                            last failure {p.health.lastFailureKind.replace(/_/g, ' ')}{' '}
+                            {relativeTime(p.health.lastFailureAt, region)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {p.testable && canAdmin && (
                       <button
                         type="button"
@@ -3569,7 +4059,10 @@ function PrivacySection({
             A configured LLM (Anthropic, or an OpenAI-compatible endpoint) receives the retrieved
             source extracts, not your raw query, to write the final answer.
           </li>
-          <li>A plate check sends the registration to the DVLA/DVSA APIs, if configured.</li>
+          <li>
+            A plate check validates the mark for the selected country. For the UK, it can also query
+            DVLA/DVSA when those APIs are configured.
+          </li>
           <li>Nothing else leaves this server. There is no analytics or telemetry in Beacon.</li>
         </ul>
       </div>

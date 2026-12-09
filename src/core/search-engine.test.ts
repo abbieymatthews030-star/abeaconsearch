@@ -67,6 +67,24 @@ describe('SearchEngine', () => {
     expect(res.total).toBe(1);
   });
 
+  it('enforces quoted phrases instead of only matching the component terms', () => {
+    const engine = new SearchEngine();
+    engine.upsert({
+      id: 'exact',
+      title: 'Security',
+      body: 'The browser blocks cross-site requests across same-origin links.',
+      tags: [],
+    });
+    engine.upsert({
+      id: 'scattered',
+      title: 'Origin references',
+      body: 'The same crawler follows origin-relative links.',
+      tags: [],
+    });
+    const result = engine.search(q({ q: '"same origin"' }));
+    expect(result.hits.map((hit) => hit.id)).toEqual(['exact']);
+  });
+
   it('supports prefix search', () => {
     const engine = new SearchEngine();
     seed(engine);
@@ -181,6 +199,12 @@ describe('SearchEngine', () => {
     seed(engine);
     const suggestions = engine.suggest('craw');
     expect(suggestions).toContain('crawler');
+  });
+
+  it('falls back to a did-you-mean suggestion for a complete misspelling', () => {
+    const engine = new SearchEngine();
+    seed(engine);
+    expect(engine.suggest('crawlr')).toContain('crawler');
   });
 
   it('returns no suggestions for an empty query', () => {

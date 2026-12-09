@@ -25,7 +25,7 @@ function backend(
   name: string,
   search: WebSearchProvider['search'],
   id = name.toLowerCase(),
-  tier: 'fast' | 'deep' = 'fast',
+  tier: 'fast' | 'deep' | 'longtail' = 'fast',
 ): WebBackend {
   return {
     id,
@@ -71,6 +71,31 @@ describe('runUniversalSearch', () => {
     expect(result.results.map((hit) => hit.url)).toContain('https://example.com/abbiey-matthews');
     expect(result.results.some((hit) => hit.id === 'minisearch-ranking-explained')).toBe(false);
     expect(result.outcome === 'results' || result.outcome === 'partial').toBe(true);
+  });
+
+  it.each([
+    ['github login', 'navigation'],
+    ['images of alpine lakes', 'image'],
+    ['graph neural network papers', 'research'],
+  ] as const)('fans out the web for %s intent', async (query, intent) => {
+    const result = await runUniversalSearch({
+      query,
+      search: searchQuery(query),
+      engine: new SearchEngine(),
+      config,
+      backends: [
+        backend('DuckDuckGo', async () => [
+          {
+            title: query,
+            url: `https://example.com/${intent}`,
+            snippet: query,
+          },
+        ]),
+      ],
+    });
+
+    expect(result.intent).toBe(intent);
+    expect(result.results).toHaveLength(1);
   });
 
   it('uses external results when the local index has nothing relevant', async () => {
@@ -482,6 +507,26 @@ describe('runUniversalSearch', () => {
     });
     expect(calls).toBeGreaterThan(1);
     expect(forced.results.some((hit) => hit.origin === 'web')).toBe(true);
+
+    calls = 0;
+    const off = await runUniversalSearch({
+      query: 'minisearch ranking',
+      search: searchQuery('minisearch ranking'),
+      engine,
+      config,
+      web: 'off',
+      backends: [
+        backend('DuckDuckGo', async () => {
+          calls += 1;
+          return [];
+        }),
+      ],
+    });
+    expect(calls).toBe(0);
+    expect(off.results).toEqual([]);
+    expect(
+      off.diagnostics.some((item) => item.detail === 'web search disabled for this request'),
+    ).toBe(true);
   });
 
   it('searches deep sources even when the fast tier has useful hits', async () => {
@@ -631,6 +676,131 @@ describe('runUniversalSearch', () => {
     ]);
   });
 
+  it('orders repeated domains with other sources in relevance mode', async () => {
+    const result = await runUniversalSearch({
+      query: 'climate change',
+      search: searchQuery('climate change'),
+      engine: new SearchEngine(),
+      config,
+      backends: [
+        backend('Search', async () => [
+          {
+            title: 'Climate change report one',
+            url: 'https://example.com/one',
+            snippet: 'Climate change report one.',
+          },
+          {
+            title: 'Climate change report two',
+            url: 'https://example.com/two',
+            snippet: 'Climate change report two.',
+          },
+          {
+            title: 'Climate change report three',
+            url: 'https://example.com/three',
+            snippet: 'Climate change report three.',
+          },
+          {
+            title: 'Climate change independent report',
+            url: 'https://indie.example/report',
+            snippet: 'Climate change independent report.',
+          },
+        ]),
+      ],
+    });
+
+    expect(result.results.slice(0, 3).map((hit) => hit.domain)).toEqual([
+      'example.com',
+      'indie.example',
+      'example.com',
+    ]);
+  });
+
+  it('uses provider publication dates to rank time-sensitive results', async () => {
+    const veryRecent = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const result = await runUniversalSearch({
+      query: 'latest release notes',
+      search: searchQuery('latest release notes'),
+      engine: new SearchEngine(),
+      config,
+      backends: [
+        backend('Search', async () => [
+          {
+            title: 'Latest release notes',
+            url: 'https://example.com/old',
+            snippet: 'Latest release notes archive.',
+            publishedAt: '2023-01-01',
+          },
+          {
+            title: 'Latest release notes',
+            url: 'https://news.example/new',
+            snippet: 'Latest release notes today.',
+            publishedAt: veryRecent,
+          },
+        ]),
+      ],
+    });
+
+    expect(result.results[0]?.url).toBe('https://news.example/new');
+    expect(result.results[0]?.rankReasons).toContain('very recent source');
+  });
+
+  it('applies date, locale, file, source-type, and recency filters together', async () => {
+    const recent = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const search = {
+      ...searchQuery('latest UK pdf report'),
+      dateFrom: '2025-01-01',
+      dateTo: '2099-01-01',
+      language: 'en',
+      region: 'GB',
+      fileType: 'pdf',
+      recency: 'week' as const,
+      sourceType: 'official' as const,
+    };
+    const result = await runUniversalSearch({
+      query: search.q,
+      search,
+      engine: new SearchEngine(),
+      config,
+      backends: [
+        backend('Search', async () => [
+          {
+            title: 'Latest UK PDF report',
+            url: 'https://www.gov.uk/report.pdf',
+            snippet: 'Latest UK PDF report from the official source.',
+            publishedAt: recent,
+            language: 'en',
+            region: 'GB',
+          },
+          {
+            title: 'Latest UK PDF report in France',
+            url: 'https://www.gov.fr/report.pdf',
+            snippet: 'Latest UK PDF report in French.',
+            publishedAt: recent,
+            language: 'fr',
+            region: 'FR',
+          },
+          {
+            title: 'Latest UK HTML report',
+            url: 'https://www.gov.uk/report',
+            snippet: 'Latest UK HTML report.',
+            publishedAt: recent,
+            language: 'en',
+            region: 'GB',
+          },
+        ]),
+      ],
+    });
+
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0]?.url).toBe('https://www.gov.uk/report.pdf');
+    expect(result.results[0]).toMatchObject({
+      language: 'en',
+      region: 'GB',
+      fileType: 'pdf',
+      sourceType: 'official',
+    });
+  });
+
   it('runs targeted queries for primary sources, counterevidence, and archives', async () => {
     const queries: string[] = [];
     const result = await runUniversalSearch({
@@ -659,5 +829,115 @@ describe('runUniversalSearch', () => {
       ]),
     );
     expect(result.queriesTried).toEqual(queries);
+  });
+
+  it('queries long-tail backends only in deep mode and labels source types', async () => {
+    const engine = new SearchEngine();
+    let longtailCalls = 0;
+    const normal = await runUniversalSearch({
+      query: 'indie search engines',
+      search: searchQuery('indie search engines'),
+      engine,
+      config,
+      mode: 'normal',
+      backends: [
+        backend('DuckDuckGo', async () => [
+          {
+            title: 'Indie search engines overview',
+            url: 'https://en.wikipedia.org/wiki/Indie_search',
+            snippet: 'Indie search engines overview.',
+          },
+        ]),
+        backend(
+          'Marginalia',
+          async () => {
+            longtailCalls += 1;
+            return [
+              {
+                title: 'Small web notes',
+                url: 'https://tilde.club/~ada/search.html',
+                snippet: 'Indie search engines on the small web.',
+              },
+            ];
+          },
+          'marginalia',
+          'longtail',
+        ),
+      ],
+    });
+    expect(longtailCalls).toBe(0);
+    expect(normal.mode).toBe('normal');
+    expect(
+      normal.diagnostics.some(
+        (item) => item.id === 'marginalia' && /deep search mode/i.test(item.detail),
+      ),
+    ).toBe(true);
+
+    const deep = await runUniversalSearch({
+      query: 'indie search engines',
+      search: searchQuery('indie search engines'),
+      engine,
+      config,
+      mode: 'deep',
+      backends: [
+        backend('DuckDuckGo', async () => [
+          {
+            title: 'Indie search engines overview',
+            url: 'https://en.wikipedia.org/wiki/Indie_search',
+            snippet: 'Indie search engines overview.',
+          },
+        ]),
+        backend(
+          'Marginalia',
+          async () => {
+            longtailCalls += 1;
+            return [
+              {
+                title: 'Small web notes',
+                url: 'https://tilde.club/~ada/search.html',
+                snippet: 'Indie search engines on the small web.',
+              },
+            ];
+          },
+          'marginalia',
+          'longtail',
+        ),
+      ],
+    });
+    expect(longtailCalls).toBe(1);
+    expect(deep.mode).toBe('deep');
+    expect(deep.results.some((hit) => hit.provider === 'Marginalia')).toBe(true);
+    expect(deep.results.every((hit) => hit.sourceType && hit.rankReasons?.length)).toBe(true);
+    expect(Object.keys(deep.sourceTypeFacets).length).toBeGreaterThan(0);
+  });
+
+  it('returns rewrites and failed-provider diagnostics when every source errors', async () => {
+    const engine = new SearchEngine();
+    const result = await runUniversalSearch({
+      query: 'obscure widget protocol',
+      search: searchQuery('obscure widget protocol'),
+      engine,
+      config,
+      mode: 'deep',
+      backends: [
+        backend('DuckDuckGo', async () => {
+          throw new Error('upstream down');
+        }),
+        backend(
+          'Hacker News',
+          async () => {
+            throw new Error('rate limited');
+          },
+          'hacker_news',
+          'longtail',
+        ),
+      ],
+    });
+    expect(result.outcome).toBe('error');
+    expect(result.results).toHaveLength(0);
+    expect(result.rewrites.length).toBeGreaterThan(0);
+    expect(
+      result.diagnostics.some((item) => ['error', 'failed', 'rate_limited'].includes(item.status)),
+    ).toBe(true);
   });
 });

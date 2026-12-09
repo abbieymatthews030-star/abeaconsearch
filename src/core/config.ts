@@ -109,9 +109,9 @@ export interface AnswerConfig {
   /**
    * Keyless web search (DuckDuckGo, Wikipedia, OpenAlex, Semantic Scholar,
    * Crossref, arXiv, Europe PMC, Wikidata, Internet Archive, Open Library,
-   * DOAJ, Library of Congress, Project Gutenberg). On outside tests so a
-   * normal query can reach the web without an API key. Set
-   * BEACON_KEYLESS_WEB_SEARCH=0 to disable.
+   * DOAJ, Library of Congress, Project Gutenberg, plus deep-mode long-tail
+   * sources). On outside tests so a normal query can reach the web without an
+   * API key. Set BEACON_KEYLESS_WEB_SEARCH=0 to disable.
    */
   keylessWebSearch: boolean;
   /**
@@ -120,6 +120,20 @@ export interface AnswerConfig {
    * "off" instead. Providers without a SafeSearch parameter ignore it.
    */
   safeSearch: boolean;
+  /** Per-provider switches for deep-mode long-tail sources. */
+  longtail: LongtailConfig;
+  /** Overall wait for deep-mode fan-out (ms). Longer than the everyday budget. */
+  deepSearchBudgetMs: number;
+}
+
+export interface LongtailConfig {
+  wayback: boolean;
+  commonCrawl: boolean;
+  hackerNews: boolean;
+  reddit: boolean;
+  marginalia: boolean;
+  /** Optional Marginalia key; defaults to the shared `public` key. */
+  marginaliaApiKey?: string;
 }
 
 export interface PlateConfig {
@@ -150,6 +164,8 @@ export const DEFAULT_PLATE_TIMEOUT_MS = 12_000;
 // ended "partial" by construction. This budget still caps the fan-out while
 // giving the paced, retried keyless sources a realistic chance to answer.
 export const DEFAULT_SEARCH_BUDGET_MS = 6_000;
+/** Default overall wait when deep mode fans out to long-tail sources. */
+export const DEFAULT_DEEP_SEARCH_BUDGET_MS = 6_000;
 
 function readInt(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -290,6 +306,15 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
         (process.env.NODE_ENV ?? 'development') !== 'test',
       ),
       safeSearch: readBool('BEACON_SAFE_SEARCH', true),
+      longtail: {
+        wayback: readBool('BEACON_LONGTAIL_WAYBACK', true),
+        commonCrawl: readBool('BEACON_LONGTAIL_COMMON_CRAWL', true),
+        hackerNews: readBool('BEACON_LONGTAIL_HACKER_NEWS', true),
+        reddit: readBool('BEACON_LONGTAIL_REDDIT', true),
+        marginalia: readBool('BEACON_LONGTAIL_MARGINALIA', true),
+        marginaliaApiKey: readOptional('MARGINALIA_API_KEY'),
+      },
+      deepSearchBudgetMs: readInt('BEACON_DEEP_SEARCH_BUDGET_MS', DEFAULT_DEEP_SEARCH_BUDGET_MS),
     },
     images: {
       enabled: readBool('BEACON_IMAGE_SEARCH', true),
@@ -326,7 +351,11 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     ...overrides,
     site: { ...base.site, ...overrides.site },
     plate: { ...base.plate, ...overrides.plate },
-    answer: { ...base.answer, ...overrides.answer },
+    answer: {
+      ...base.answer,
+      ...overrides.answer,
+      longtail: { ...base.answer.longtail, ...overrides.answer?.longtail },
+    },
     images: { ...base.images, ...overrides.images },
     lookups: { ...base.lookups, ...overrides.lookups },
     rateLimit: { ...base.rateLimit, ...overrides.rateLimit },

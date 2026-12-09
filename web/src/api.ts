@@ -8,6 +8,7 @@ import type {
   SearchResponse,
   SuggestResponse,
 } from '@core/types';
+import type { CountryInfo } from '@core/plate/countries/types';
 import type { PlateCheck } from '@core/plate/types';
 import type {
   AnswerCandidate,
@@ -23,6 +24,7 @@ import type {
   CalculationPrimary,
   DomainPrimary,
   IpPrimary,
+  NetworkPrimary,
   PlatePrimary,
   PrimaryResult,
   QueryKind,
@@ -61,6 +63,7 @@ export type {
   InvestigationOptions,
   IpLookup,
   IpPrimary,
+  NetworkPrimary,
   ImageHit,
   ImageProviderStatus,
   ImageSearchResponse,
@@ -110,6 +113,8 @@ export interface DiagnosticsResponse {
 
 export type SearchSort = 'relevance' | 'newest' | 'oldest' | 'title';
 
+export type PlateCountryInfo = CountryInfo;
+
 export interface HealthResponse {
   status: 'ok' | 'degraded';
   documents: number;
@@ -117,7 +122,12 @@ export interface HealthResponse {
   uptimeSeconds: number;
   lastPersistedAt?: string | null;
   lastPersistError?: string | null;
-  plateChecks: { vehicleData: boolean; motHistory: boolean };
+  plateChecks: {
+    vehicleData: boolean;
+    motHistory: boolean;
+    defaultCountry?: string;
+    countries?: PlateCountryInfo[];
+  };
   answer: { enabled: boolean; autoAnswer: boolean; webSearch: string | null; llm: string[] };
   lookups: { enabled: boolean };
   images?: { enabled: boolean };
@@ -296,6 +306,16 @@ export interface SearchParams {
   tor?: boolean;
   /** Focus retrieval on primary sources, counterevidence, or archival material. */
   investigation?: InvestigationOptions;
+  /** `deep` fans out to Wayback / Common Crawl / HN / Reddit / Marginalia. */
+  mode?: 'normal' | 'deep';
+  /** Filter results to one source type. */
+  sourceType?: 'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic';
+  dateFrom?: string;
+  dateTo?: string;
+  language?: string;
+  region?: string;
+  fileType?: string;
+  recency?: 'day' | 'week' | 'month' | 'year';
 }
 
 function appendCommonParams(qs: URLSearchParams, params: SearchParams): void {
@@ -309,6 +329,14 @@ function appendCommonParams(qs: URLSearchParams, params: SearchParams): void {
   if (params.prefix === false) qs.set('prefix', 'false');
   if (params.web) qs.set('web', params.web);
   if (params.tor) qs.set('tor', 'true');
+  if (params.mode === 'deep') qs.set('mode', 'deep');
+  if (params.sourceType) qs.set('sourceType', params.sourceType);
+  if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
+  if (params.dateTo) qs.set('dateTo', params.dateTo);
+  if (params.language) qs.set('language', params.language);
+  if (params.region) qs.set('region', params.region);
+  if (params.fileType) qs.set('fileType', params.fileType);
+  if (params.recency) qs.set('recency', params.recency);
   for (const tag of params.tags ?? []) qs.append('tags', tag);
 }
 
@@ -427,8 +455,12 @@ export const api = {
   clearIndex(): Promise<{ ok: boolean; documents: number }> {
     return request('/api/index/clear', { method: 'POST' });
   },
+  plateCountries(): Promise<{ defaultCountry: string; countries: PlateCountryInfo[] }> {
+    return request('/api/plate/countries');
+  },
   checkPlate(params: {
     plate: string;
+    country?: string;
     vehicle?: boolean;
     mot?: boolean;
     index?: boolean;
@@ -442,6 +474,7 @@ export const api = {
   checkPlateGet(
     plate: string,
     params: {
+      country?: string;
       vehicle?: boolean;
       mot?: boolean;
       index?: boolean;
@@ -450,6 +483,7 @@ export const api = {
     signal?: AbortSignal,
   ): Promise<PlateCheck> {
     const qs = new URLSearchParams();
+    if (params.country) qs.set('country', params.country);
     if (params.vehicle !== undefined) qs.set('vehicle', String(params.vehicle));
     if (params.mot !== undefined) qs.set('mot', String(params.mot));
     if (params.index !== undefined) qs.set('index', String(params.index));

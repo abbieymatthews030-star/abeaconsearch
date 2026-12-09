@@ -5,11 +5,15 @@ No database, no external services — the index lives in memory and is persisted
 single JSON file. Runs anywhere Node.js 20+ runs, or as a Docker container.
 
 - **Full-text search** with prefix + fuzzy matching, title/tag boosting, tag facets and highlighted snippets (powered by [MiniSearch](https://github.com/lucaong/minisearch)).
-- **Live multi-source search** — every query fans out across keyed backends (Brave / Tavily / SearXNG / Mojeek) and free keyless ones: DuckDuckGo, Wikipedia, plus scholarly / archive sources (OpenAlex, Semantic Scholar, Crossref, arXiv, Europe PMC, Wikidata, Internet Archive, Open Library, DOAJ, Library of Congress, Project Gutenberg). A shared search budget keeps slow providers from blocking results.
+- **Always-on open-web search** — every supported universal query fans out across keyed backends (Brave / Tavily / SearXNG / Mojeek) and free keyless ones: DuckDuckGo, Wikipedia, plus scholarly / archive sources (OpenAlex, Semantic Scholar, Crossref, arXiv, Europe PMC, Wikidata, Internet Archive, Open Library, DOAJ, Library of Congress, Project Gutenberg). **Deep mode** also queries Wayback Machine, Common Crawl, Hacker News, Reddit, and Marginalia. Pass `web=off` to opt out. Results are reranked so indie domains, primary sources, and older pages are not drowned by SEO megasites, and each hit is labelled by source type.
+- **Natural-language routing** — questions, navigation, research, images, people, local-place phrases, calculations, plates, embedded domains/IPs, and caller-network questions are classified separately before provider fan-out. `what is my IP address` reports only the request-visible address; Beacon explicitly cannot infer Wi-Fi, local LAN, DNS, or device hostname details.
+- **Query assistance** — explicit quoted phrases are enforced locally, web searches retry intent-aware rewrites, common misspellings get corrective suggestions, and failed/empty results show “Did you mean” actions.
+- **Provider health** — live web fan-outs record bounded, query-free health metrics per source: latency p50/p95/max, attempts, failures, rate limits, and last success/failure timestamps in Settings diagnostics.
+- **Not indexed by other search engines** — Beacon's HTML, `robots.txt`, Fastify responses, and Caddy proxy all request `noindex`, keeping the search application itself out of public search indexes.
 - **IP address lookup** — type an IPv4 or IPv6 address into the search box for reverse DNS and RDAP network allocation details, including ranges, CIDR blocks, organization, and registration dates.
 - **Images tab** — search openly licensed media from Wikimedia Commons and Openverse with no API key. Thumbnails are proxied by this server so browsers never contact the image hosts directly.
 - **Answer weave** — question-like queries get a short written answer from retrieved sources (index + live web), with citations, trust tiers, and a confidence banner. When sources are thin or missing, an LLM knowledge fallback still answers (marked unverified). Only bestiality and sexual/physical violence against women are denied.
-- **UK number plate checker** with automatic backend checks — format, age identifier, DVLA region, and (with free API keys) DVLA tax/MOT status and DVSA MOT history.
+- **Worldwide number plate checker** — pick a country, validate format (and age/region where that system encodes them). For the UK, optional free DVLA tax/MOT and DVSA MOT history lookups.
 - **MCP server** (`beacon-mcp`, built on [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk)) exposing the plate checker and the index as tools for Claude & other MCP clients.
 - **REST API** built on [Fastify](https://fastify.dev/) with schema validation.
 - **Web UI** (React + Vite) for searching, plate checks, adding documents and crawling sites. Search autocomplete can reuse recent queries stored locally in the browser.
@@ -168,30 +172,36 @@ available as `beacon`.
 
 ## HTTP API
 
-| Method   | Path                  | Description                                          |
-| -------- | --------------------- | ---------------------------------------------------- |
-| `GET`    | `/api/health`         | Liveness + document count                            |
-| `GET`    | `/api/stats`          | Index statistics, top tags/sources                   |
-| `GET`    | `/api/search`         | `?q=&limit=&offset=&tags=&source=&fuzzy=&prefix=`    |
-| `GET`    | `/api/query`          | Universal box: classify + search + primary card      |
-| `GET`    | `/api/suggest`        | Autocomplete suggestions (`?q=&limit=`)              |
-| `GET`    | `/api/answer`         | Woven, cited answer for a query (`?q=&fresh=`)       |
-| `GET`    | `/api/settings`       | List runtime settings                                |
-| `PATCH`  | `/api/settings`       | Update runtime settings                              |
-| `GET`    | `/api/diagnostics`    | Health + provider probe snapshot                     |
-| `GET`    | `/api/providers`      | Configured source / provider status                  |
-| `GET`    | `/api/documents`      | List documents (`?limit=&offset=`)                   |
-| `GET`    | `/api/documents/:id`  | Fetch one document                                   |
-| `POST`   | `/api/documents`      | Create/replace a document                            |
-| `PUT`    | `/api/documents/:id`  | Replace a document by id                             |
-| `DELETE` | `/api/documents/:id`  | Delete a document                                    |
-| `POST`   | `/api/documents/bulk` | `{ "documents": [...] }`                             |
-| `POST`   | `/api/crawl`          | `{ "url", "maxPages?", "sameOriginOnly?", "tags?" }` |
-| `POST`   | `/api/index/clear`    | Remove all documents                                 |
-| `GET`    | `/api/plate/:reg`     | Check a number plate (`?vehicle=&mot=&index=`)       |
-| `POST`   | `/api/plate/check`    | `{ "plate", "vehicle?", "mot?", "index?" }`          |
-| `GET`    | `/api/images`         | Image search (`?q=&limit=&offset=`)                  |
-| `GET`    | `/api/images/proxy`   | Proxy an allowlisted thumbnail (`?url=`)             |
+| Method   | Path                  | Description                                                                                                                                                           |
+| -------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/health`         | Liveness + document count                                                                                                                                             |
+| `GET`    | `/api/stats`          | Index statistics, top tags/sources                                                                                                                                    |
+| `GET`    | `/api/search`         | `?q=&limit=&offset=&tags=&source=&fuzzy=&prefix=`                                                                                                                     |
+| `GET`    | `/api/query`          | Universal box: classify + search + primary card. Supports `?web=`, `?tor=`, `?mode=deep` (or `?deep=1`), `?sourceType=forum\|archive\|official\|news\|blog\|academic` |
+| `GET`    | `/api/suggest`        | Autocomplete suggestions (`?q=&limit=`)                                                                                                                               |
+| `GET`    | `/api/answer`         | Woven, cited answer for a query (`?q=&fresh=`) — every claim cited; source disagreements flagged                                                                      |
+| `GET`    | `/api/settings`       | List runtime settings                                                                                                                                                 |
+| `PATCH`  | `/api/settings`       | Update runtime settings                                                                                                                                               |
+| `GET`    | `/api/diagnostics`    | Health + provider probe snapshot                                                                                                                                      |
+| `GET`    | `/api/providers`      | Configured source / provider status                                                                                                                                   |
+| `GET`    | `/api/documents`      | List documents (`?limit=&offset=`)                                                                                                                                    |
+| `GET`    | `/api/documents/:id`  | Fetch one document                                                                                                                                                    |
+| `POST`   | `/api/documents`      | Create/replace a document                                                                                                                                             |
+| `PUT`    | `/api/documents/:id`  | Replace a document by id                                                                                                                                              |
+| `DELETE` | `/api/documents/:id`  | Delete a document                                                                                                                                                     |
+| `POST`   | `/api/documents/bulk` | `{ "documents": [...] }`                                                                                                                                              |
+| `POST`   | `/api/crawl`          | `{ "url", "maxPages?", "sameOriginOnly?", "tags?" }`                                                                                                                  |
+| `POST`   | `/api/index/clear`    | Remove all documents                                                                                                                                                  |
+| `GET`    | `/api/plate/countries`| Supported plate countries and examples                                                                                                                                |
+| `GET`    | `/api/plate/:reg`     | Check a plate (`?country=&vehicle=&mot=&index=`)                                                                                                                      |
+| `POST`   | `/api/plate/check`    | `{ "plate", "country?", "vehicle?", "mot?", "index?" }`                                                                                                                |
+| `GET`    | `/api/images`         | Image search (`?q=&limit=&offset=`)                                                                                                                                   |
+| `GET`    | `/api/images/proxy`   | Proxy an allowlisted thumbnail (`?url=`)                                                                                                                              |
+
+Universal `/api/query` requests also accept `dateFrom=YYYY-MM-DD`,
+`dateTo=YYYY-MM-DD`, `language=`, `region=`, `fileType=`, `sourceType=`, and
+`recency=day|week|month|year`. Date/recency/file filters require result metadata;
+language and region are best-effort when providers do not publish locale data.
 
 ### Search response
 
@@ -222,25 +232,30 @@ available as `beacon`.
 
 ## Number plate checker
 
-Runs a series of automatic checks on a UK vehicle registration mark and returns a
-structured report (each check is `pass` / `warn` / `fail` / `info` / `skipped`):
+Pick a country (ISO 3166-1 alpha-2, default `GB`) and run automatic checks on a
+registration mark. Every check is `pass` / `warn` / `fail` / `info` / `skipped`.
 
-| Check                                                              | Source                                                                                              | Needs               |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | ------------------- |
-| Format & character set                                             | offline                                                                                             | —                   |
-| Age identifier → registration date range                           | offline                                                                                             | —                   |
-| Region / former DVLA office (memory tag)                           | offline                                                                                             | —                   |
-| Make, colour, year, fuel, **tax status**, **MOT status**           | [DVLA Vehicle Enquiry Service](https://register-for-vehicle-enquiry-service.service.gov.uk/) (free) | `DVLA_VES_API_KEY`  |
-| Manufacture-year vs plate-age consistency, export marker           | DVLA VES                                                                                            | `DVLA_VES_API_KEY`  |
-| Full MOT history, pass/fail counts, **odometer anomaly** detection | [DVSA MOT History API](https://documentation.history.mot.api.gov.uk/) (free)                        | `MOT_*` credentials |
+| Check                                                              | Where                         | Needs               |
+| ------------------------------------------------------------------ | ----------------------------- | ------------------- |
+| Format & character set for the selected country                    | all countries (offline)       | —                   |
+| Age / series / region decode when the national system encodes it   | e.g. GB, IE, DE, TR, IN, …    | —                   |
+| Make, colour, year, fuel, **tax status**, **MOT status**           | **GB only** — [DVLA VES](https://register-for-vehicle-enquiry-service.service.gov.uk/) | `DVLA_VES_API_KEY`  |
+| Manufacture-year vs plate-age consistency, export marker           | GB — DVLA VES                 | `DVLA_VES_API_KEY`  |
+| Full MOT history, pass/fail counts, **odometer anomaly** detection | GB — [DVSA MOT History](https://documentation.history.mot.api.gov.uk/) | `MOT_*` credentials |
 
-With no credentials the offline checks still run. Configure keys in `.env` — see
-[`.env.example`](.env.example).
+Other countries run offline format checks and age/region decoding where their
+national system encodes it. Jurisdictions with variable state/province formats
+or non-Latin scripts are explicitly marked as structural approximations in the
+report; live vehicle / inspection APIs are not wired outside the UK. List all
+jurisdictions and their examples with `GET /api/plate/countries`.
 
 ```bash
-beacon plate "AB12 CDE"                     # human-readable report
-beacon plate "AB12 CDE" --json --index      # JSON, and store the report in the index
-curl 'http://localhost:7700/api/plate/AB12CDE?vehicle=false&mot=false'
+beacon plate "AB12 CDE"                          # UK (default)
+beacon plate "AB-123-CD" --country FR            # France SIV
+beacon plate "ABC1234" -c US --json
+curl 'http://localhost:7700/api/plate/countries'
+curl 'http://localhost:7700/api/plate/AB12CDE?country=GB&vehicle=false&mot=false'
+# Universal search box:  plate FR AB-123-CD
 ```
 
 Set `BEACON_PLATE_INDEX_RESULTS=true` (or pass `index=true`) to save every check
@@ -320,21 +335,21 @@ Tools: `check_number_plate`, `validate_plate_format`, `decode_plate`,
 All configuration is via environment variables (or a `.env` file — auto-loaded).
 See [`.env.example`](.env.example) for the full list. Common ones:
 
-| Variable                 | Default                    | Description                      |
-| ------------------------ | -------------------------- | -------------------------------- |
-| `BEACON_PORT`            | `7700`                     | HTTP port (`PORT` also honoured) |
-| `BEACON_HOST`            | `0.0.0.0`                  | Bind address                     |
-| `BEACON_DATA_DIR`        | `data`                     | Where the index file is stored   |
-| `BEACON_INDEX_FILE`      | `<data>/index.json`        | Explicit index path              |
-| `BEACON_WEB_DIR`         | `web/dist`                 | Built web UI directory           |
-| `BEACON_CORS_ORIGIN`     | _(all)_                    | Comma-separated allowed origins  |
-| `BEACON_LOG_LEVEL`       | `info`                     | `trace`…`error`, or `silent`     |
-| `BEACON_CRAWL_MAX_PAGES` | `50`                       | Default crawl page budget        |
-| `BEACON_TOR_ENABLED`     | `true`                     | Tor-mode search + onion browse   |
-| `BEACON_TOR_SOCKS`       | `socks5h://127.0.0.1:9050` | Tor SOCKS5h endpoint             |
-| `BEACON_TOR_TIMEOUT_MS`  | `45000`                    | Tor fetch timeout                |
-| `BEACON_IMAGE_SEARCH`    | `true`                     | Images tab + `/api/images`       |
-| `BEACON_IMAGE_SEARCH_TIMEOUT_MS` | `8000`             | Per-provider image timeout       |
+| Variable                         | Default                    | Description                      |
+| -------------------------------- | -------------------------- | -------------------------------- |
+| `BEACON_PORT`                    | `7700`                     | HTTP port (`PORT` also honoured) |
+| `BEACON_HOST`                    | `0.0.0.0`                  | Bind address                     |
+| `BEACON_DATA_DIR`                | `data`                     | Where the index file is stored   |
+| `BEACON_INDEX_FILE`              | `<data>/index.json`        | Explicit index path              |
+| `BEACON_WEB_DIR`                 | `web/dist`                 | Built web UI directory           |
+| `BEACON_CORS_ORIGIN`             | _(all)_                    | Comma-separated allowed origins  |
+| `BEACON_LOG_LEVEL`               | `info`                     | `trace`…`error`, or `silent`     |
+| `BEACON_CRAWL_MAX_PAGES`         | `50`                       | Default crawl page budget        |
+| `BEACON_TOR_ENABLED`             | `true`                     | Tor-mode search + onion browse   |
+| `BEACON_TOR_SOCKS`               | `socks5h://127.0.0.1:9050` | Tor SOCKS5h endpoint             |
+| `BEACON_TOR_TIMEOUT_MS`          | `45000`                    | Tor fetch timeout                |
+| `BEACON_IMAGE_SEARCH`            | `true`                     | Images tab + `/api/images`       |
+| `BEACON_IMAGE_SEARCH_TIMEOUT_MS` | `8000`                     | Per-provider image timeout       |
 
 The container image starts a local Tor SOCKS proxy when Tor mode is enabled.
 Tor may take time to connect after a cold start; the UI reports connection failures.

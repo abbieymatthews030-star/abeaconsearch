@@ -6,7 +6,7 @@ import { providerError, resetProviderRuntime, runResilient } from './provider-ru
 function backend(
   id: string,
   search: WebSearchProvider['search'],
-  tier: 'fast' | 'deep' = 'fast',
+  tier: 'fast' | 'deep' | 'longtail' = 'fast',
 ): WebBackend {
   return {
     id,

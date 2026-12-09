@@ -52,6 +52,17 @@ export const bulkInputSchema = z.object({
   documents: z.array(documentInputSchema).min(1).max(10_000),
 });
 
+const isoDateParam = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'date must use YYYY-MM-DD')
+  .refine(
+    (value) => {
+      const date = new Date(`${value}T00:00:00.000Z`);
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    },
+    'date must be a real calendar date',
+  );
+
 export const searchQuerySchema = z.object({
   q: z.string().max(1024).default(''),
   limit: z.coerce.number().int().min(1).max(500).default(10),
@@ -69,6 +80,34 @@ export const searchQuerySchema = z.object({
   combineWith: z.enum(['AND', 'OR']).optional(),
   /** Whether a no-exact-match AND query may fall back to a partial (OR) match. */
   allowPartialMatch: booleanParam(true),
+  dateFrom: isoDateParam.optional(),
+  dateTo: isoDateParam.optional(),
+  language: z
+    .string()
+    .trim()
+    .min(2)
+    .max(16)
+    .regex(/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/)
+    .transform((value) => value.toLowerCase())
+    .optional(),
+  region: z
+    .string()
+    .trim()
+    .min(2)
+    .max(8)
+    .regex(/^[a-zA-Z0-9-]+$/)
+    .transform((value) => value.toUpperCase())
+    .optional(),
+  fileType: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9]{1,8}$/)
+    .optional(),
+  sourceType: z
+    .enum(['forum', 'archive', 'official', 'news', 'blog', 'academic'])
+    .optional(),
+  recency: z.enum(['day', 'week', 'month', 'year']).optional(),
 });
 export type SearchQuery = z.infer<typeof searchQuerySchema>;
 

@@ -21,6 +21,36 @@ describe('classifyQuery', () => {
     expect(classifyQuery('2024')).toEqual({ kind: 'general', value: '2024' });
   });
 
+  it('routes natural-language network queries without exposing host internals', () => {
+    expect(classifyQuery('What is my IP address')).toEqual({
+      kind: 'network',
+      value: 'What is my IP address',
+    });
+    expect(classifyQuery('What is my wifi status')).toEqual({
+      kind: 'network',
+      value: 'What is my wifi status',
+    });
+    expect(classifyQuery("What's my IP address?")).toEqual({
+      kind: 'network',
+      value: "What's my IP address?",
+    });
+  });
+
+  it('extracts one unambiguous target from a natural-language lookup', () => {
+    expect(classifyQuery('Who owns example.com')).toEqual({
+      kind: 'domain',
+      value: 'example.com',
+    });
+    expect(classifyQuery('What is 8.8.8.8 registered as?')).toEqual({
+      kind: 'ip',
+      value: '8.8.8.8',
+    });
+    expect(classifyQuery('compare example.com and example.org')).toEqual({
+      kind: 'general',
+      value: 'compare example.com and example.org',
+    });
+  });
+
   it('classifies spaced registration marks as one plate', () => {
     expect(classifyQuery('plate AB12 CDE')).toEqual({ kind: 'plate', value: 'AB12CDE' });
     expect(classifyQuery('plate  ab12   cde ')).toEqual({ kind: 'plate', value: 'AB12CDE' });
@@ -33,6 +63,24 @@ describe('classifyQuery', () => {
       value: 'ABC123',
       ambiguous: true,
       note: 'ignored extra words after the registration mark: "victoria"',
+    });
+  });
+
+  it('classifies "plate <country> <reg>" when the country code is known', () => {
+    expect(classifyQuery('plate FR AB-123-CD')).toEqual({
+      kind: 'plate',
+      value: 'AB123CD',
+      country: 'FR',
+    });
+    expect(classifyQuery('plate US ABC1234')).toEqual({
+      kind: 'plate',
+      value: 'ABC1234',
+      country: 'US',
+    });
+    // Two-letter token that is not a country stays part of the registration input.
+    expect(classifyQuery('plate ZZ ABC123')).toEqual({
+      kind: 'plate',
+      value: 'ZZABC123',
     });
   });
 

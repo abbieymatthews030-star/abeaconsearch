@@ -41,6 +41,20 @@ describe('RuntimeSettingsStore', () => {
     expect(entry?.value).toBe(false);
   });
 
+  it('updates deep-search source toggles and budget on the live config', async () => {
+    const config = loadConfig();
+    const store = new RuntimeSettingsStore({ file: path.join(dir, 'settings.json'), config });
+    await store.load();
+    const { applied, errors } = await store.update({
+      longtailReddit: false,
+      deepSearchBudgetMs: 9_000,
+    });
+    expect(applied.sort()).toEqual(['deepSearchBudgetMs', 'longtailReddit']);
+    expect(errors).toEqual({});
+    expect(config.answer.longtail.reddit).toBe(false);
+    expect(config.answer.deepSearchBudgetMs).toBe(9_000);
+  });
+
   it('rejects an unknown id and an out-of-range value without applying either', async () => {
     const config = loadConfig();
     const store = new RuntimeSettingsStore({ file: path.join(dir, 'settings.json'), config });

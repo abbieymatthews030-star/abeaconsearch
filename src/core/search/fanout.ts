@@ -14,8 +14,11 @@ export interface WebBackend {
   label: string;
   missingEnv: string[];
   provider: WebSearchProvider | null;
-  /** `fast` runs on every live query; `deep` only when scholarly or the fast tier is empty. */
-  tier?: 'fast' | 'deep';
+  /**
+   * `fast` runs on every live query; `deep` when scholarly or the fast tier is
+   * empty; `longtail` only in deep search mode.
+   */
+  tier?: 'fast' | 'deep' | 'longtail';
 }
 
 export interface AnnotatedWebResult extends WebResult {
@@ -43,6 +46,10 @@ function usableHits(value: unknown): { hits: WebResult[]; rejected: number } {
     if (typeof candidate.title !== 'string' || candidate.title.trim().length === 0) return false;
     if (typeof candidate.url !== 'string') return false;
     if (candidate.snippet !== undefined && typeof candidate.snippet !== 'string') return false;
+    if (candidate.publishedAt !== undefined && typeof candidate.publishedAt !== 'string') return false;
+    if (candidate.language !== undefined && typeof candidate.language !== 'string') return false;
+    if (candidate.region !== undefined && typeof candidate.region !== 'string') return false;
+    if (candidate.fileType !== undefined && typeof candidate.fileType !== 'string') return false;
     try {
       const url = new URL(candidate.url);
       return url.protocol === 'http:' || url.protocol === 'https:';
@@ -155,8 +162,9 @@ async function runBackend(
     throw new Error(`web backend "${backend.id}" has no provider`);
   }
 
-  for (let i = 0; i < variants.length; i++) {
-    const variant = variants[i];
+  const providerVariants = backend.tier === 'longtail' ? variants.slice(0, 1) : variants;
+  for (let i = 0; i < providerVariants.length; i++) {
+    const variant = providerVariants[i];
     if (!variant) continue;
     if (options.signal?.aborted) {
       skippedForBudget = wasBudgetExhausted();
@@ -262,9 +270,9 @@ async function runBackend(
           ? `${hits.length > 0 ? `${hits.length} relevant` : 'no results'}; retried ${errors.length} failed response${errors.length === 1 ? '' : 's'} (${failureText}: ${errors[errors.length - 1]})`
           : rejectedHits > 0
             ? `${hits.length} relevant; discarded ${rejectedHits} unusable result${rejectedHits === 1 ? '' : 's'}`
-          : hits.length > 0
-            ? `${hits.length} relevant`
-            : 'no relevant results',
+            : hits.length > 0
+              ? `${hits.length} relevant`
+              : 'no relevant results',
       missingEnv: [],
       tookMs,
       resultCount: hits.length,

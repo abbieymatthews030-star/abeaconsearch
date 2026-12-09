@@ -1,17 +1,30 @@
 import { describeWebProviders } from '../answer/providers/web-search.js';
-import { DEFAULT_SEARCH_BUDGET_MS, type AnswerConfig } from '../config.js';
+import {
+  DEFAULT_DEEP_SEARCH_BUDGET_MS,
+  DEFAULT_SEARCH_BUDGET_MS,
+  type AnswerConfig,
+} from '../config.js';
 import { highlight } from '../text.js';
 import { roundMs } from '../timing.js';
 import type { BeaconDocument, SearchQuery, SearchResponse } from '../types.js';
 import type { AnnotatedWebResult, WebBackend } from './fanout.js';
 import { fanOutWebSearch } from './fanout.js';
-import { buildSearchActions, detectIntent, stripQuotes } from './intent.js';
+import {
+  inferFileType,
+  inferRegion,
+  normalizeLanguage,
+  passesResultFilters,
+} from './filters.js';
+import { buildQueryRewrites, buildSearchActions, detectIntent, stripQuotes } from './intent.js';
 import { canonicalUrl, domainOf, scoreMatch, significantTokens, titleKey } from './relevance.js';
+import { diversifyByDomain, rerankHits } from './rerank.js';
+import type { SourceType } from './source-type.js';
 import type {
   DisplayHit,
   InvestigationOptions,
   SearchDiagnostic,
   SearchEnvelope,
+  SearchMode,
   SearchOutcome,
   SynthesisState,
 } from './types.js';
@@ -29,11 +42,16 @@ export interface RunSearchOptions {
   engine: Searchable;
   config: AnswerConfig;
   /**
-   * `auto` and `force` use live web sources. `off` skips live search.
+   * `auto` and `force` fan out to live web sources on every supported query.
+   * `off` is the explicit opt-out.
    */
   web?: WebMode;
   /** Optional query expansions for focused evidence discovery. */
   investigation?: InvestigationOptions;
+  /** `deep` also queries long-tail archives / forums / indie indexes. */
+  mode?: SearchMode;
+  /** Optional filter: only keep hits with this source type. */
+  sourceType?: SourceType;
   /** Test override. When set, these backends are used instead of the configured providers. */
   backends?: WebBackend[];
   signal?: AbortSignal;
@@ -44,6 +62,7 @@ interface Ranked {
   plainTitle: string;
   domain?: string;
   summaryReady: boolean;
+  publishedAt?: string;
 }
 
 const WEB_INTENTS = new Set([
@@ -55,23 +74,63 @@ const WEB_INTENTS = new Set([
   'username',
   'phone',
   'location',
+  'network',
+  'question',
+  'navigation',
+  'research',
+  'image',
   'factual',
   'general',
 ]);
 
 const WEB_MIN_LIMIT = 8;
 const SNIPPET_MAX_CHARS = 320;
+
+function backendTier(backend: WebBackend): 'fast' | 'deep' | 'longtail' {
+  return backend.tier ?? 'fast';
+}
+
+function mergeFanResults(
+  ...fans: Array<{
+    results: AnnotatedWebResult[];
+    attempts: SearchDiagnostic[];
+    queriesTried: string[];
+  }>
+): { results: AnnotatedWebResult[]; attempts: SearchDiagnostic[]; queriesTried: string[] } {
+  const results: AnnotatedWebResult[] = [];
+  const attempts: SearchDiagnostic[] = [];
+  const queriesTried: string[] = [];
+  for (const fan of fans) {
+    results.push(...fan.results);
+    attempts.push(...fan.attempts);
+    for (const tried of fan.queriesTried) {
+      if (!queriesTried.some((existing) => existing.toLowerCase() === tried.toLowerCase())) {
+        queriesTried.push(tried);
+      }
+    }
+  }
+  return { results, attempts, queriesTried };
+}
+
 function webModeOf(options: RunSearchOptions): WebMode {
   return options.web ?? 'auto';
 }
 
 /** Tag filters are AND, matching the local engine. Source matches the chip label (`provider`). */
-function passesFilters(item: Ranked, search: SearchQuery): boolean {
+function passesFilters(item: Ranked, search: SearchQuery, sourceType?: SourceType): boolean {
   if (search.source && item.hit.provider !== search.source) return false;
   if (search.tags.length > 0 && !search.tags.every((tag) => item.hit.tags.includes(tag))) {
     return false;
   }
-  return true;
+  return passesResultFilters(item.hit, {
+    dateFrom: search.dateFrom,
+    dateTo: search.dateTo,
+    language: search.language,
+    region: search.region,
+    fileType: search.fileType,
+    sourceType: sourceType ?? search.sourceType,
+    recency: search.recency,
+  });
 }
 
 function compareRanked(sort: SearchQuery['sort'], a: Ranked, b: Ranked): number {
@@ -79,8 +138,8 @@ function compareRanked(sort: SearchQuery['sort'], a: Ranked, b: Ranked): number 
     return a.plainTitle.localeCompare(b.plainTitle) || b.hit.score - a.hit.score;
   }
   if (sort === 'newest' || sort === 'oldest') {
-    const av = a.hit.updatedAt ?? '';
-    const bv = b.hit.updatedAt ?? '';
+    const av = a.publishedAt ?? a.hit.updatedAt ?? '';
+    const bv = b.publishedAt ?? b.hit.updatedAt ?? '';
     if (av !== bv) {
       if (!av) return 1;
       if (!bv) return -1;
@@ -118,6 +177,12 @@ function dedupe(items: Ranked[]): Ranked[] {
         existing.plainTitle = item.plainTitle;
         existing.domain = item.domain;
         existing.summaryReady = item.summaryReady;
+      }
+      if (
+        item.publishedAt &&
+        (!existing.publishedAt || item.publishedAt.localeCompare(existing.publishedAt) > 0)
+      ) {
+        existing.publishedAt = item.publishedAt;
       }
       continue;
     }
@@ -162,7 +227,10 @@ function synthesisFor(query: string, results: Ranked[]): SynthesisState {
     : 'insufficient';
 }
 
-/** Query every configured source concurrently under one shared deadline. */
+/**
+ * Keep the existing fast/deep provider behavior, adding long-tail providers
+ * only when deep mode is explicitly selected.
+ */
 async function runTieredWebSearch(options: {
   backends: WebBackend[];
   query: string;
@@ -171,13 +239,41 @@ async function runTieredWebSearch(options: {
   limit: number;
   signal?: AbortSignal;
   budgetMs: number;
+  mode: SearchMode;
 }): Promise<{
   results: AnnotatedWebResult[];
   attempts: SearchDiagnostic[];
   queriesTried: string[];
 }> {
-  return fanOutWebSearch({
-    backends: options.backends,
+  const fast = options.backends.filter((backend) => backendTier(backend) === 'fast');
+  const deep = options.backends.filter((backend) => backendTier(backend) === 'deep');
+  const longtail = options.backends.filter((backend) => backendTier(backend) === 'longtail');
+  const deepMode = options.mode === 'deep';
+  const firstWave = deepMode ? [...fast, ...deep, ...longtail] : [...fast, ...deep];
+  const deferredLongtail = deepMode
+    ? []
+    : longtail.map((backend) =>
+        backend.provider
+          ? {
+              id: backend.id,
+              label: backend.label,
+              status: 'skipped' as const,
+              detail: 'enable deep search mode to query long-tail sources',
+              missingEnv: [] as string[],
+              resultCount: 0,
+            }
+          : {
+              id: backend.id,
+              label: backend.label,
+              status: 'not_configured' as const,
+              detail: `not configured — set ${backend.missingEnv.join(' or ')}`,
+              missingEnv: backend.missingEnv,
+              resultCount: 0,
+            },
+      );
+
+  const primary = await fanOutWebSearch({
+    backends: firstWave,
     query: options.query,
     investigation: options.investigation,
     intent: options.intent,
@@ -185,6 +281,12 @@ async function runTieredWebSearch(options: {
     signal: options.signal,
     filter: 'strict',
     budgetMs: options.budgetMs,
+  });
+
+  return mergeFanResults(primary, {
+    results: [],
+    attempts: deferredLongtail,
+    queriesTried: [],
   });
 }
 
@@ -196,6 +298,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
   const started = performance.now();
   const query = options.query;
   const intent = detectIntent(query);
+  const mode: SearchMode = options.mode === 'deep' ? 'deep' : 'normal';
 
   if (!query.trim()) {
     const local = emptyLocalResponse({ ...options.search, q: '' });
@@ -204,6 +307,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
       intent,
       outcome: 'empty',
       synthesis: 'not_applicable',
+      mode,
       local,
       results: [],
       total: 0,
@@ -212,13 +316,21 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
       queriesTried: [],
       diagnostics: [],
       actions: [],
+      rewrites: [],
+      sourceTypeFacets: {},
     };
   }
   const local = emptyLocalResponse({ ...options.search, q: query });
   const webMode = webModeOf(options);
-  const shouldWeb = webMode !== 'off' && WEB_INTENTS.has(intent);
+  // Keep open-web search on by default; only `web=off` disables the fan-out.
+  const shouldWeb =
+    webMode !== 'off' && query.trim().length > 0 && WEB_INTENTS.has(intent);
 
   const specs = options.backends ?? describeWebProviders(options.config);
+  const budgetMs =
+    mode === 'deep'
+      ? (options.config.deepSearchBudgetMs ?? DEFAULT_DEEP_SEARCH_BUDGET_MS)
+      : (options.config.searchBudgetMs ?? DEFAULT_SEARCH_BUDGET_MS);
   const fan = shouldWeb
     ? await runTieredWebSearch({
         backends: specs,
@@ -227,7 +339,8 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
         intent,
         limit: Math.max(options.search.limit, WEB_MIN_LIMIT),
         signal: options.signal,
-        budgetMs: options.config.searchBudgetMs ?? DEFAULT_SEARCH_BUDGET_MS,
+        budgetMs,
+        mode,
       })
     : {
         results: [],
@@ -252,6 +365,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+    const publishedAt = result.publishedAt ?? publishedAtFromSnippet(snippet);
     return {
       hit: {
         id: `web:${canonicalUrl(result.url)}`,
@@ -263,18 +377,48 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
         provider: result.provider,
         score: scoreMatch(stripQuotes(query), result.title, snippet),
         tags: [],
+        publishedAt,
+        language: normalizeLanguage(result.language),
+        region: result.region?.toUpperCase() || inferRegion(result.url),
+        fileType: result.fileType?.toLowerCase() || inferFileType(result.url),
       },
       plainTitle: result.title,
       domain,
       summaryReady: false,
+      publishedAt,
     };
   });
 
   const search = options.search;
-  const merged = dedupe(webRanked)
-    .filter((item) => passesFilters(item, search))
-    .sort((a, b) => compareRanked(search.sort, a, b));
+  const deduped = dedupe(webRanked);
+  const rankable = deduped.map((item) => ({
+    hit: item.hit,
+    plainTitle: item.plainTitle,
+    domain: item.domain,
+    publishedAt: item.publishedAt ?? item.hit.updatedAt,
+  }));
+  const reranked = rerankHits(rankable, stripQuotes(query), { mode, intent }).map((item) => ({
+    hit: item.hit,
+    plainTitle: item.plainTitle,
+    domain: item.domain,
+    summaryReady:
+      deduped.find((row) => row.hit.id === item.hit.id)?.summaryReady ?? item.hit.origin === 'web',
+    publishedAt: item.publishedAt,
+  }));
+
+  const eligible = reranked.filter((item) =>
+    passesFilters(item, search, options.sourceType ?? search.sourceType),
+  );
+  const sorted = eligible.sort((a, b) => compareRanked(search.sort, a, b));
+  const merged = search.sort === 'relevance' ? diversifyByDomain(sorted) : sorted;
   const page = merged.slice(options.search.offset, options.search.offset + options.search.limit);
+
+  const sourceTypeFacets: Partial<Record<SourceType, number>> = {};
+  for (const item of eligible) {
+    const type = item.hit.sourceType;
+    if (!type) continue;
+    sourceTypeFacets[type] = (sourceTypeFacets[type] ?? 0) + 1;
+  }
 
   const localDiagnostic: SearchDiagnostic = {
     id: 'local_index',
@@ -285,23 +429,25 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
     resultCount: 0,
   };
   const diagnostics = [localDiagnostic, ...fan.attempts];
-  const CONTACTED_STATUSES = new Set<SearchDiagnostic['status']>([
-    'ok',
-    'partial',
-    'failed',
-    'error',
-    'rate_limited',
-    'skipped',
-  ]);
-  const attempted = fan.attempts
-    .filter((item) => CONTACTED_STATUSES.has(item.status))
-    .map((item) => item.label);
+  const attempted = [
+    ...fan.attempts
+      .filter((item) =>
+        ['ok', 'partial', 'failed', 'error', 'rate_limited', 'skipped'].includes(item.status),
+      )
+      .map((item) => item.label),
+  ];
+  const outcome = outcomeFor(merged.length, diagnostics);
+  const rewrites =
+    outcome === 'empty' || outcome === 'error' || merged.length === 0
+      ? buildQueryRewrites(query, intent)
+      : [];
 
   return {
     query: query.trim(),
     intent,
-    outcome: outcomeFor(merged.length, diagnostics),
+    outcome,
     synthesis: synthesisFor(query, merged),
+    mode,
     local,
     results: page.map((item) => item.hit),
     total: merged.length,
@@ -310,5 +456,15 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
     queriesTried: fan.queriesTried,
     diagnostics,
     actions: buildSearchActions(query, intent),
+    rewrites,
+    sourceTypeFacets,
   };
+}
+
+/** Pull a capture/publish year out of archive-style snippets when present. */
+function publishedAtFromSnippet(snippet: string): string | undefined {
+  const match =
+    /\b(?:Captured|Crawled)\s+(20\d{2}|\d{4})\b/i.exec(snippet) ||
+    /\b(19\d{2}|20\d{2})-\d{2}-\d{2}\b/.exec(snippet);
+  return match?.[1] ? `${match[1]}-01-01` : undefined;
 }

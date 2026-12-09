@@ -8,6 +8,22 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Worldwide plate checker:** choose a country in the UI, API, CLI, MCP tools,
+  or search box (`plate FR AB-123-CD`). Offline format and encoded age/region
+  checks cover the listed jurisdictions; live DVLA/DVSA lookups remain GB-only.
+- **Deep search mode:** `?mode=deep` / `?deep=1` on `/api/query` (and a Deep
+  toggle in the UI) fans out to long-tail keyless providers — Wayback Machine
+  CDX, Common Crawl index, Hacker News (Algolia), Reddit JSON, and Marginalia
+  (shared `public` API key, or `MARGINALIA_API_KEY`). Each provider has a
+  timeout, appears in Settings → Sources, and can be toggled off. Deep mode
+  uses `BEACON_DEEP_SEARCH_BUDGET_MS` (default 6s).
+- **Indie-aware rerank + source types:** Merged hits are rescored so small /
+  independent domains, official / academic / archive sources and older pages
+  rise above SEO megasites. Each result carries `sourceType` and
+  `rankReasons`; the UI filters by type via `?sourceType=`.
+- **Never-empty failures:** When every provider fails (or nothing matches),
+  the envelope includes `rewrites` and names failed providers so the UI can
+  offer concrete next steps instead of a blank page.
 - **Settings customisation:** General prefs for colour theme (system / light /
   dark), text size, content width, spacious density, reduce motion, and
   toggles for snippets, result meta, tags, and search suggestions. Choices
@@ -48,6 +64,30 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Provider health dashboard:** each real web provider now reports bounded
+  runtime latency, attempts, successes, failures, rate-limit counts, and
+  last-success/failure freshness without storing query text.
+- **Query rewriting and corrections:** quoted phrases are enforced in the local
+  index, common misspellings and intent-aware rewrites are reused by web search,
+  and empty/error cards surface did-you-mean suggestions.
+- **Search result filters:** universal queries now support date range, language,
+  region, file type, source type, and recency controls with provider metadata in
+  each hit and explicit UI labels for locale-derived values.
+- **Natural-language intent routing:** the TypeScript universal box now separates
+  question, person, location, network, domain/IP, calculation, and plate
+  intents. Embedded targets route to lookups, while "my IP / Wi-Fi / DNS"
+  queries return request-visible context with explicit client-network limits.
+- **Always-on open-web search:** `/api/query` searches configured live
+  providers by default; `web=off` remains the explicit opt-out.
+- **Crawler opt-out:** Beacon's HTML metadata, `robots.txt`, Fastify responses,
+  and both Caddy deployments now send a complete noindex/noarchive/nosnippet
+  directive, while users can still search the open web through Beacon.
+
+### Fixed
+
+- **Tor visibility and fallback results:** Tor chrome stays readable on the
+  purple field, content uses white panels, onion URL lines are links, and a
+  bounded curated directory remains visible when live SOCKS search fails.
 - **System health moved into Settings:** the source-count / index-status line
   no longer sits in the site footer on the home page; Settings → System health
   now carries the connected-source count alongside the per-service rows.
@@ -68,6 +108,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Accessibility pass:** skip-to-content link, main landmark focus on tab
   changes, labelled result list, and polite live regions for search progress,
   result counts and empty/partial states.
+- **Answers flag disagreements:** When grounded claims from different sources
+  conflict, both sides stay cited and a search-gap note explains that Beacon
+  does not pick a winner.
+- **Private Docker Compose** sets `BEACON_KEYLESS_WEB_SEARCH=0` by default
+  (enable in `.env` when you want keyless live web search on the private
+  stack).
 - **Faster live search:** `/api/query` no longer waits for every web backend.
   A shared search budget (`BEACON_SEARCH_BUDGET_MS`, default 6s) aborts slow
   providers; everyday queries use a fast tier (Brave / Tavily / SearXNG /

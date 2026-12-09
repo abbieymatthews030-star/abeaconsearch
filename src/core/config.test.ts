@@ -13,6 +13,10 @@ const TOUCHED = [
   'BEACON_MOJEEK_API_KEY',
   'MOJEEK_API_KEY',
   'BEACON_SAFE_SEARCH',
+  'BEACON_DEEP_SEARCH_BUDGET_MS',
+  'BEACON_LONGTAIL_REDDIT',
+  'MARGINALIA_API_KEY',
+  'BEACON_MARGINALIA_API_KEY',
   'BEACON_IMAGE_SEARCH',
   'BEACON_IMAGE_SEARCH_TIMEOUT_MS',
 ];
@@ -43,6 +47,14 @@ describe('loadConfig', () => {
     expect(config.site.url).toBe('');
     expect(config.answer.safeSearch).toBe(true);
     expect(config.answer.searchBudgetMs).toBe(6_000);
+    expect(config.answer.deepSearchBudgetMs).toBe(6_000);
+    expect(config.answer.longtail).toMatchObject({
+      wayback: true,
+      commonCrawl: true,
+      hackerNews: true,
+      reddit: true,
+      marginalia: true,
+    });
     expect(config.images.enabled).toBe(true);
     expect(config.images.timeoutMs).toBe(8_000);
   });
@@ -79,6 +91,16 @@ describe('loadConfig', () => {
     expect(loadConfig().answer.safeSearch).toBe(false);
     process.env.BEACON_SAFE_SEARCH = '1';
     expect(loadConfig().answer.safeSearch).toBe(true);
+  });
+
+  it('reads deep search budgets, source toggles, and Marginalia credentials', () => {
+    process.env.BEACON_DEEP_SEARCH_BUDGET_MS = '12000';
+    process.env.BEACON_LONGTAIL_REDDIT = '0';
+    process.env.MARGINALIA_API_KEY = 'private-key';
+    const config = loadConfig();
+    expect(config.answer.deepSearchBudgetMs).toBe(12_000);
+    expect(config.answer.longtail.reddit).toBe(false);
+    expect(config.answer.longtail.marginaliaApiKey).toBe('private-key');
   });
 
   it('merges a partial `plate` override instead of replacing it', () => {

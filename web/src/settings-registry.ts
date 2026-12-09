@@ -213,7 +213,7 @@ export const CLIENT_SETTINGS: SettingDefinition[] = [
     section: 'search',
     label: 'Web search',
     description:
-      'Auto lets Beacon decide when to search the web. Off never searches the web. Force always does.',
+      'Auto and Force search the open web on every supported query. Off skips live web providers.',
     type: 'select',
     scope: 'client',
     defaultValue: 'auto',
@@ -222,6 +222,16 @@ export const CLIENT_SETTINGS: SettingDefinition[] = [
       { value: 'off', label: 'Off' },
       { value: 'force', label: 'Force' },
     ],
+  },
+  {
+    id: 'deepMode',
+    section: 'search',
+    label: 'Deep search mode',
+    description:
+      'Also query long-tail sources: Wayback Machine, Common Crawl, Hacker News, Reddit, and Marginalia. Slower, but surfaces forums, archives, and small independent sites.',
+    type: 'toggle',
+    scope: 'client',
+    defaultValue: false,
   },
   {
     id: 'citationsVisible',
