@@ -1,5 +1,5 @@
 import { isIP } from 'node:net';
-import { CALCULATION_RE, DOMAIN_RE, PLATE_RE } from '../query-patterns.js';
+import { CALCULATION_RE, DOMAIN_RE, NETWORK_QUERY_RE, PLATE_RE } from '../query-patterns.js';
 import { isFunctionWord } from './relevance.js';
 import type { InvestigationOptions, SearchAction, SearchIntent } from './types.js';
 
@@ -9,7 +9,8 @@ const USERNAME_RE = /^[@/][A-Za-z0-9._-]{2,32}$/;
 const QUESTION_RE =
   /^(who|what|whats|when|where|why|how|is|are|was|were|does|do|did|can|could|should|would|will|which|whom|whose|define|explain|tell)\b/i;
 const COMPANY_RE = /\b(inc|llc|ltd|gmbh|corp|corporation|company|plc|limited)\b\.?$/i;
-const LOCATION_RE = /\b(near|nearby|outside|postcode|zip code|postal code|located in|based in)\b/i;
+const LOCATION_RE =
+  /\b(near|nearby|nearest|closest|outside|around me|from me|postcode|zip code|postal code|located in|based in)\b/i;
 const UK_POSTCODE_RE = /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i;
 
 /** Words that make a short query read as a topic, not a person's name. */
@@ -83,10 +84,16 @@ export function wantsDeepWebSources(query: string, intent: SearchIntent): boolea
   if (intent === 'person' || intent === 'company' || intent === 'domain' || intent === 'ip') {
     return SCHOLARLY_RE.test(query);
   }
-  if (intent === 'email' || intent === 'username' || intent === 'phone' || intent === 'location') {
+  if (
+    intent === 'email' ||
+    intent === 'username' ||
+    intent === 'phone' ||
+    intent === 'location' ||
+    intent === 'network'
+  ) {
     return false;
   }
-  return SCHOLARLY_RE.test(query) || intent === 'factual';
+  return SCHOLARLY_RE.test(query) || intent === 'question' || intent === 'factual';
 }
 
 function looksLikePerson(query: string): boolean {
@@ -111,7 +118,8 @@ export function detectIntent(raw: string): SearchIntent {
   if (DOMAIN_RE.test(q)) return 'domain';
   if (CALCULATION_RE.test(q)) return 'calculation';
   if (COMPANY_RE.test(q)) return 'company';
-  if (q.includes('?') || QUESTION_RE.test(q)) return 'factual';
+  if (NETWORK_QUERY_RE.test(q)) return 'network';
+  if (q.includes('?') || QUESTION_RE.test(q)) return 'question';
   if (LOCATION_RE.test(q) || UK_POSTCODE_RE.test(q)) return 'location';
   if (looksLikePerson(q)) return 'person';
   return 'general';

@@ -583,6 +583,25 @@ describe('HTTP API', () => {
     });
   });
 
+  it('answers caller-network intent with request context and explicit limits', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/query?q=What%20is%20my%20IP%20address&web=off',
+      headers: { 'x-forwarded-for': '203.0.113.7' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      intent: 'network',
+      kind: 'network',
+      primary: {
+        kind: 'network',
+        connected: true,
+        clientIp: '203.0.113.7',
+      },
+    });
+    expect(res.json().primary.notes.join(' ')).toMatch(/cannot determine.*Wi-Fi/i);
+  });
+
   it('accepts the country on the direct GET plate endpoint', async () => {
     const res = await app.inject({
       method: 'GET',

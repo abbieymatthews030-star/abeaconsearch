@@ -14,6 +14,8 @@ export type SearchIntent =
   | 'username'
   | 'phone'
   | 'location'
+  | 'network'
+  | 'question'
   | 'factual'
   | 'calculation'
   | 'plate'

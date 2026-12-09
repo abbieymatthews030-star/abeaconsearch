@@ -68,6 +68,8 @@ const WEB_INTENTS = new Set([
   'username',
   'phone',
   'location',
+  'network',
+  'question',
   'factual',
   'general',
 ]);

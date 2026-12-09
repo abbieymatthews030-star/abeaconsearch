@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { detectIntent, wantsDeepWebSources } from './intent.js';
 
 describe('detectIntent for research questions', () => {
-  it('routes technical, legal, cyber, psychology, and government questions as factual', () => {
+  it('routes technical, legal, cyber, psychology, and government questions as questions', () => {
     const questions = [
       'How is aspirin synthesised in a university laboratory?',
       'What makes certain chemicals restricted precursors?',
@@ -17,8 +17,16 @@ describe('detectIntent for research questions', () => {
     ];
 
     for (const question of questions) {
-      expect(detectIntent(question), question).toBe('factual');
+      expect(detectIntent(question), question).toBe('question');
     }
+  });
+
+  it('distinguishes network, person, and location questions from generic searches', () => {
+    expect(detectIntent('What is my IP address')).toBe('network');
+    expect(detectIntent("What's my IP address?")).toBe('network');
+    expect(detectIntent('What is my wifi status')).toBe('network');
+    expect(detectIntent('Abbiey Matthews Tasmania')).toBe('person');
+    expect(detectIntent('Closest Coles from me')).toBe('location');
   });
 });
 
@@ -29,8 +37,12 @@ describe('wantsDeepWebSources', () => {
   });
 
   it('includes deep sources for research-shaped factual queries', () => {
-    expect(wantsDeepWebSources('what is CRISPR?', 'factual')).toBe(true);
+    expect(wantsDeepWebSources('what is CRISPR?', 'question')).toBe(true);
     expect(wantsDeepWebSources('arxiv transformer attention paper', 'general')).toBe(true);
+  });
+
+  it('keeps caller-network questions out of scholarly deep search', () => {
+    expect(wantsDeepWebSources('what is my IP address?', 'network')).toBe(false);
   });
 
   it('includes deep sources for a person query that names a paper or DOI', () => {

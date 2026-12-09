@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { AnswerBusyError, type AnswerService } from '../core/answer/index.js';
@@ -287,6 +288,7 @@ async function resolvePrimary(
   config: Config,
   plateChecker: PlateChecker,
   engine: PersistentEngine,
+  clientIp?: string,
 ): Promise<PrimaryResult | null> {
   switch (classified.kind) {
     case 'domain':
@@ -307,6 +309,21 @@ async function resolvePrimary(
             data: await lookupIp(classified.value, { timeoutMs: config.lookups.timeoutMs }),
           }
         : { kind: 'ip', ip: classified.value, enabled: false };
+    case 'network': {
+      const normalized = clientIp
+        ?.replace(/^\[|\]$/g, '')
+        .replace(/^::ffff:/i, '')
+        .split('%')[0];
+      return {
+        kind: 'network',
+        connected: true,
+        ...(normalized && isIP(normalized) ? { clientIp: normalized } : {}),
+        notes: [
+          'This request reached Beacon, so a network connection is active.',
+          'A server cannot determine your Wi-Fi SSID, local LAN address, DNS resolver, or device hostname from an HTTP request.',
+        ],
+      };
+    }
     case 'calculation':
       try {
         return {
@@ -551,12 +568,18 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         : {};
       if (classified.kind === 'plate') {
         const envelope = await searchPromise;
-        const primary = await resolvePrimary(classified, config, plateChecker, engine);
+        const primary = await resolvePrimary(
+          classified,
+          config,
+          plateChecker,
+          engine,
+          request.ip,
+        );
         return finish({ ...envelope, kind: classified.kind, primary, ...note });
       }
       const [envelope, primary] = await Promise.all([
         searchPromise,
-        resolvePrimary(classified, config, plateChecker, engine),
+        resolvePrimary(classified, config, plateChecker, engine, request.ip),
       ]);
 
       return finish({ ...envelope, kind: classified.kind, primary, ...note });

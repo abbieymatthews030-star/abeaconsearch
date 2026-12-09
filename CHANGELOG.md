@@ -64,6 +64,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Natural-language intent routing:** the TypeScript universal box now separates
+  question, person, location, network, domain/IP, calculation, and plate
+  intents. Embedded targets route to lookups, while "my IP / Wi-Fi / DNS"
+  queries return request-visible context with explicit client-network limits.
 - **Always-on open-web search:** `/api/query` searches configured live
   providers by default; `web=off` remains the explicit opt-out.
 - **Crawler opt-out:** Beacon's HTML metadata, `robots.txt`, Fastify responses,

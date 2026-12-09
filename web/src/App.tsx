@@ -16,6 +16,7 @@ import {
   type ImageSearchResponse,
   type IpPrimary,
   type InvestigationOptions,
+  type NetworkPrimary,
   type PlateCheck,
   type PlateCountryInfo,
   type PrimaryResult,
@@ -125,6 +126,7 @@ const TRUST_LABEL: Record<TrustTier, string> = {
 const KIND_LABEL: Record<string, string> = {
   domain: 'domain',
   ip: 'ip address',
+  network: 'network',
   calculation: 'calculation',
   plate: 'plate check',
   general: 'search',
@@ -189,7 +191,14 @@ interface HistoryEntry {
   at: string;
 }
 
-const VALID_KINDS = new Set<QueryKind>(['domain', 'ip', 'calculation', 'plate', 'general']);
+const VALID_KINDS = new Set<QueryKind>([
+  'domain',
+  'ip',
+  'network',
+  'calculation',
+  'plate',
+  'general',
+]);
 
 function loadHistory(): HistoryEntry[] {
   try {
@@ -933,7 +942,15 @@ function SearchView({
     setAnswerError(null);
     setAnswerRequested(false);
     setAnswerLoading(false);
-    if (torMode || !answersEnabled || !directAnswers || !answerQuery || !searchReady) return;
+    if (
+      torMode ||
+      !answersEnabled ||
+      !directAnswers ||
+      !answerQuery ||
+      !searchReady ||
+      (result?.query === answerQuery && result.kind === 'network')
+    )
+      return;
     runAnswer(answerQuery, false, citedUrls);
     // citedUrls is derived from `result`; depending on the array identity would refetch every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1545,7 +1562,12 @@ function SearchView({
         </div>
       )}
 
-      {answersEnabled && answerQuery && searchReady && !directAnswers && !answerRequested && (
+      {answersEnabled &&
+        answerQuery &&
+        searchReady &&
+        currentResult?.kind !== 'network' &&
+        !directAnswers &&
+        !answerRequested && (
         <button
           type="button"
           className="answer__cta"
@@ -1590,6 +1612,8 @@ function PrimaryCard({ primary }: { primary: PrimaryResult }): JSX.Element {
       return <DomainCard primary={primary} />;
     case 'ip':
       return <IpCard primary={primary} />;
+    case 'network':
+      return <NetworkCard primary={primary} />;
     case 'calculation':
       return <CalculationCard primary={primary} />;
     case 'plate':
@@ -1794,6 +1818,28 @@ function IpCard({ primary }: { primary: IpPrimary }): JSX.Element {
           </p>
         </>
       )}
+    </section>
+  );
+}
+
+function NetworkCard({ primary }: { primary: NetworkPrimary }): JSX.Element {
+  return (
+    <section className="primary-card primary-card--network">
+      <div className="primary-card__head">
+        <span className="primary-card__tag">NETWORK</span>
+        <strong className="primary-card__title">Current connection</strong>
+      </div>
+      <dl className="kv">
+        <div>
+          <dt>Visible IP to Beacon</dt>
+          <dd>{primary.clientIp ?? 'Not available'}</dd>
+        </div>
+        <div>
+          <dt>Connection</dt>
+          <dd>{primary.connected ? 'Connected to Beacon' : 'Unknown'}</dd>
+        </div>
+      </dl>
+      <p className="notice">{primary.notes.join(' ')}</p>
     </section>
   );
 }
@@ -3312,7 +3358,9 @@ function AboutView({
       <p>
         The Search box is universal. Every supported query fans out across live web sources and
         configured providers by default, while <code>/api/search</code> keeps the dedicated local
-        index separate. Beacon also classifies domains and IPs, evaluates arithmetic, runs{' '}
+        index separate. Natural-language questions route to the appropriate search intent; literal
+        or embedded domains and IPs get lookup cards, network questions report only what the
+        request reveals, and Beacon evaluates arithmetic, runs{' '}
         <code>plate &lt;reg&gt;</code> or <code>plate FR &lt;reg&gt;</code> checks across supported
         countries, and builds cited answers from retrieved sources. Optional Tor mode searches
         onion services through a SOCKS proxy. This site asks other search engines not to index it.

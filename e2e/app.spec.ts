@@ -295,3 +295,12 @@ test('a country-prefixed plate query uses the selected worldwide decoder', async
   await expect(card.locator('.plate__facts')).toContainText('France (FR)');
   await expect(card.locator('.checks')).toContainText('Matches the France fr-siv plate format');
 });
+
+test('natural-language network queries show request context without host claims', async ({ page }) => {
+  await page.goto('/');
+  await submitSearch(page, 'What is my IP address');
+  const card = page.locator('.primary-card--network');
+  await expect(card).toContainText('Visible IP to Beacon');
+  await expect(card).toContainText('Connected to Beacon');
+  await expect(card).toContainText(/cannot determine.*Wi-Fi/i);
+});
