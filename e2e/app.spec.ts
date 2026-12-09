@@ -245,6 +245,41 @@ test('Tor mode reports a disabled instance instead of hanging', async ({ page })
   await expect(page.getByRole('status').filter({ hasText: /Tor is disabled/ })).toBeVisible();
 });
 
+test('Tor mode keeps onion fallbacks and chrome readable', async ({ page }) => {
+  await page.route('**/api/query*', async (route) => {
+    const base = envelope('privacy');
+    await fulfillJson(route, {
+      ...base,
+      total: 1,
+      results: [
+        {
+          ...base.results[0]!,
+          id: 'tor:privacy',
+          title: 'Privacy Guides (onion)',
+          url: `/api/tor/browse?url=${encodeURIComponent('http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/')}`,
+          domain: '2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion',
+          provider: 'Tor directory',
+          tags: ['onion', 'tor'],
+        },
+      ],
+    });
+  });
+
+  await page.goto('/');
+  const tor = page.getByRole('button', { name: 'Tor', exact: true });
+  await tor.click();
+  await expect(page.getByText(/directory links remain visible if SOCKS is offline/i)).toBeVisible();
+  const headerBackground = await page
+    .locator('.app__header')
+    .evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(headerBackground).toBe('rgba(0, 0, 0, 0)');
+
+  await submitSearch(page, 'privacy');
+  const onion = page.locator('.result__url a');
+  await expect(onion).toBeVisible();
+  await expect(onion).toHaveAttribute('href', /\/api\/tor\/browse\?url=/);
+});
+
 test('a plate query renders the plate card from the offline checker', async ({ page }) => {
   await page.goto('/');
   await submitSearch(page, 'plate LA51ABC');

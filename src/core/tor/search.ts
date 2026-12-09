@@ -330,6 +330,12 @@ function directoryHits(query: string, limit: number, includeUnscored = false): T
   }));
 }
 
+/** Curated official onions only — safe to expose even when SOCKS is offline. */
+export function curatedTorDirectoryHits(query: string, limit = 10): TorSearchHit[] {
+  const capped = Math.max(1, Math.min(limit, DIRECTORY.length));
+  return directoryHits(query.trim() || 'tor', capped, true);
+}
+
 /**
  * Search onion services via Ahmia over Tor, merging a curated official directory
  * so empty/failed queries still surface known-good onion endpoints.
@@ -367,11 +373,11 @@ export async function searchTorNetwork(
       : { hits: [] as TorSearchHit[] };
     // If Ahmia produced nothing, a few known-good directory entries still let
     // the page resolve with labelled fallback results instead of an empty error.
-    const directory = directoryHits(
-      q || 'tor',
-      Math.max(4, Math.min(10, limit)),
-      ahmia.hits.length === 0,
-    );
+    const directoryLimit = Math.max(4, Math.min(10, limit));
+    const directory =
+      ahmia.hits.length === 0
+        ? curatedTorDirectoryHits(q || 'tor', directoryLimit)
+        : directoryHits(q, directoryLimit);
 
     const seen = new Set<string>();
     const merged: TorSearchHit[] = [];

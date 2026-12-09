@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { searchTorNetwork, torHitsToDisplay } from './search.js';
+import { curatedTorDirectoryHits, searchTorNetwork, torHitsToDisplay } from './search.js';
 import { torFetch } from './socks-fetch.js';
 
 vi.mock('./socks-fetch.js', () => ({ torFetch: vi.fn() }));
@@ -21,6 +21,15 @@ describe('torHitsToDisplay', () => {
     expect(hits[0]?.url).toMatch(/^\/api\/tor\/browse\?url=/);
     expect(hits[0]?.tags).toContain('onion');
     expect(hits[0]?.domain).toContain('.onion');
+  });
+
+  describe('curatedTorDirectoryHits', () => {
+    it('provides bounded onion links without making a network request', () => {
+      const hits = curatedTorDirectoryHits('duckduckgo', 3);
+      expect(hits.length).toBeGreaterThan(0);
+      expect(hits.length).toBeLessThanOrEqual(3);
+      expect(hits.every((hit) => hit.url.includes('.onion'))).toBe(true);
+    });
   });
 
   describe('Tor search fallback', () => {

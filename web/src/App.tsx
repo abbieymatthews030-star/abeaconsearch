@@ -1305,7 +1305,9 @@ function SearchView({
           <h1 className="hero__brand">{siteName}</h1>
           {searchForm}
           {investigationControls}
-          <p className="hero__hint">No account required</p>
+          <p className="hero__hint">
+            {torMode ? 'Tor mode on · directory links remain visible if SOCKS is offline' : 'No account required'}
+          </p>
         </div>
       </section>
     );
@@ -1460,7 +1462,21 @@ function SearchView({
                 <span dangerouslySetInnerHTML={{ __html: hit.title }} />
               )}
             </h3>
-            {(hit.domain || hit.url) && <div className="result__url">{hit.domain || hit.url}</div>}
+            {(hit.domain || hit.url) && (
+              <div className="result__url">
+                {torMode && hit.url ? (
+                  <a
+                    href={apiUrl(hit.url)}
+                    target={openInNewTab ? '_blank' : undefined}
+                    rel="noreferrer"
+                  >
+                    {hit.domain || hit.url}
+                  </a>
+                ) : (
+                  hit.domain || hit.url
+                )}
+              </div>
+            )}
             {showSnippets && hit.snippet && (
               <p className="result__snippet" dangerouslySetInnerHTML={{ __html: hit.snippet }} />
             )}

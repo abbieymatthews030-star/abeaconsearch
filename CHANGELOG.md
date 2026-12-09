@@ -66,6 +66,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Crawler opt-out:** Beacon's HTML metadata, `robots.txt`, Fastify responses,
   and both Caddy deployments now send a complete noindex/noarchive/nosnippet
   directive, while users can still search the open web through Beacon.
+
+### Fixed
+
+- **Tor visibility and fallback results:** Tor chrome stays readable on the
+  purple field, content uses white panels, onion URL lines are links, and a
+  bounded curated directory remains visible when live SOCKS search fails.
 - **System health moved into Settings:** the source-count / index-status line
   no longer sits in the site footer on the home page; Settings → System health
   now carries the connected-source count alongside the per-service rows.
