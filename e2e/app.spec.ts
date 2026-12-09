@@ -237,6 +237,24 @@ test('partial results are labelled and provider failures stay visible', async ({
   await expect(page.locator('.source-status__chip--rate_limited')).toContainText('rate-limited');
 });
 
+test('empty searches offer useful did-you-mean rewrites', async ({ page }) => {
+  await page.route('**/api/query*', async (route) => {
+    const base = envelope('seach goverment report', {
+      titles: [],
+      outcome: 'empty',
+    });
+    await fulfillJson(route, {
+      ...base,
+      rewrites: ['search government report'],
+    });
+  });
+
+  await page.goto('/');
+  await submitSearch(page, 'seach goverment report');
+  await expect(page.getByText('Did you mean:', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'search government report' })).toBeVisible();
+});
+
 test('Tor mode reports a disabled instance instead of hanging', async ({ page }) => {
   await page.goto('/');
   const tor = page.getByRole('button', { name: 'Tor', exact: true });

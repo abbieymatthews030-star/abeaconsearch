@@ -73,8 +73,19 @@ const NOT_A_NAME = new Set([
 export function stripQuotes(query: string): string {
   return query
     .trim()
-    .replace(/^["“]+|["”]+$/g, '')
+    .replace(/["“”]+/g, '')
     .trim();
+}
+
+/** Quoted phrases, preserving their order and without surrounding quote marks. */
+export function quotedPhrases(query: string): string[] {
+  const phrases: string[] = [];
+  const pattern = /"([^"]+)"|“([^”]+)”/g;
+  for (const match of query.matchAll(pattern)) {
+    const phrase = (match[1] ?? match[2] ?? '').replace(/\s+/g, ' ').trim();
+    if (phrase) phrases.push(phrase);
+  }
+  return phrases;
 }
 
 /** Scholarly / archive sources (OpenAlex, arXiv, …) are useful for these queries. */
@@ -138,17 +149,48 @@ export function detectIntent(raw: string): SearchIntent {
   return 'general';
 }
 
+const SPELLING_FIXES: Record<string, string> = {
+  adress: 'address',
+  definately: 'definitely',
+  documant: 'document',
+  enviroment: 'environment',
+  goverment: 'government',
+  imge: 'image',
+  minisearh: 'minisearch',
+  occurence: 'occurrence',
+  perfrmance: 'performance',
+  recieve: 'receive',
+  seach: 'search',
+  seperate: 'separate',
+  teh: 'the',
+  wierd: 'weird',
+  wrod: 'word',
+};
+
+function correctedToken(token: string): string {
+  const match = /^(\W*)([\p{L}-]+)(\W*)$/u.exec(token);
+  if (!match) return token;
+  const [, leading, word, trailing] = match;
+  if (!word) return token;
+  const lower = word.toLowerCase();
+  const fixed = SPELLING_FIXES[lower];
+  if (fixed) return `${leading ?? ''}${fixed}${trailing ?? ''}`;
+  if (/iey$/i.test(word) && word.length > 4) {
+    return `${leading ?? ''}${word.slice(0, -3)}ey${trailing ?? ''}`;
+  }
+  if (/ey$/i.test(word) && word.length > 4) {
+    return `${leading ?? ''}${word.slice(0, -2)}ie${trailing ?? ''}`;
+  }
+  return token;
+}
+
 /** Light alternate spelling. Returns null when the query does not change. */
 export function spellingVariant(raw: string): string | null {
   const plain = stripQuotes(raw);
   const next = plain
     .split(/\s+/)
     .filter(Boolean)
-    .map((token) => {
-      if (/iey$/i.test(token) && token.length > 4) return `${token.slice(0, -3)}ey`;
-      if (/ey$/i.test(token) && token.length > 4) return `${token.slice(0, -2)}ie`;
-      return token;
-    })
+    .map(correctedToken)
     .join(' ');
   if (!next || next.toLowerCase() === plain.toLowerCase()) return null;
   return next;
@@ -161,6 +203,38 @@ function reorderedName(plain: string): string | null {
   if (!last) return null;
   const next = [last, ...parts.slice(0, -1)].join(' ');
   return next.toLowerCase() === plain.toLowerCase() ? null : next;
+}
+
+function questionCore(plain: string): string | null {
+  const stripped = plain
+    .replace(
+      /^(?:what(?:'s| is| are)?|who(?: is| are)?|where(?: is| are)?|when(?: is| are)?|why(?: is| are)?|how (?:do|does|did|can|to)|define|explain|tell me about)\s+/i,
+      '',
+    )
+    .replace(/[?!]+$/g, '')
+    .trim();
+  return stripped && stripped.toLowerCase() !== plain.toLowerCase() ? stripped : null;
+}
+
+function intentExpansion(plain: string, intent: SearchIntent): string | null {
+  switch (intent) {
+    case 'navigation':
+      return /\bofficial (?:site|website)\b/i.test(plain) ? null : `${plain} official website`;
+    case 'research':
+      return /\b(?:paper|study|evidence|journal|research)\b/i.test(plain)
+        ? null
+        : `${plain} research paper evidence`;
+    case 'image':
+      return /\b(?:image|photo|picture|illustration)\b/i.test(plain)
+        ? plain
+        : `${plain} images`;
+    case 'question':
+      return questionCore(plain);
+    case 'location':
+      return /\b(?:map|directions|hours)\b/i.test(plain) ? null : `${plain} map directions hours`;
+    default:
+      return null;
+  }
 }
 
 /**
@@ -204,7 +278,11 @@ export function queryVariants(
     return out;
   }
 
-  if (intent === 'person' || intent === 'company') {
+  const explicitPhrase = quotedPhrases(raw).length > 0;
+  if (explicitPhrase) {
+    push(`"${plain}"`);
+    push(plain);
+  } else if (intent === 'person' || intent === 'company') {
     push(`"${plain}"`);
     push(plain);
     const reordered = reorderedName(plain);
@@ -222,6 +300,8 @@ export function queryVariants(
     push(plain);
   } else {
     push(plain);
+    const expansion = intentExpansion(plain, intent);
+    if (expansion) push(expansion);
     if (plain.split(/\s+/).length > 1) push(`"${plain}"`);
     const spelled = spellingVariant(plain);
     if (spelled) push(spelled);
@@ -237,6 +317,10 @@ export function buildSearchActions(query: string, intent: SearchIntent): SearchA
   }
   const broader = intent === 'person' || intent === 'company' ? reorderedName(plain) : null;
   if (broader) actions.push({ id: 'broaden', label: 'Broaden search', query: broader });
+  const expansion = intentExpansion(plain, intent);
+  if (expansion && expansion !== plain) {
+    actions.push({ id: 'broaden', label: 'Use a more useful form', query: expansion });
+  }
   if (!/^["“]/.test(query.trim()) && plain.split(/\s+/).filter(Boolean).length > 1) {
     actions.push({ id: 'exact', label: 'Exact phrase', query: `"${plain}"` });
   }
@@ -266,6 +350,8 @@ export function buildQueryRewrites(query: string, intent: SearchIntent): string[
   if (words.length > 1) push(`"${plain}"`);
   const broader = intent === 'person' || intent === 'company' ? reorderedName(plain) : null;
   if (broader) push(broader);
+  const expansion = intentExpansion(plain, intent);
+  if (expansion) push(expansion);
   const spelled = spellingVariant(plain);
   if (spelled) push(spelled);
   return out.slice(0, 5);

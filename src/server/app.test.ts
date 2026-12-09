@@ -458,6 +458,34 @@ describe('HTTP API', () => {
     expect(missing.statusCode).toBe(404);
   });
 
+  it('returns spelling corrections through local search and autocomplete', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/documents',
+      payload: {
+        id: 'crawler-guide',
+        title: 'Crawler guide',
+        body: 'A guide to crawling websites.',
+        tags: ['docs'],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+
+    const search = await app.inject({
+      method: 'GET',
+      url: '/api/search?q=crawlr&fuzzy=false',
+    });
+    expect(search.statusCode).toBe(200);
+    expect(search.json().suggestion).toBe('crawler');
+
+    const suggestions = await app.inject({
+      method: 'GET',
+      url: '/api/suggest?q=crawlr',
+    });
+    expect(suggestions.statusCode).toBe(200);
+    expect(suggestions.json().suggestions).toContain('crawler');
+  });
+
   it('rejects invalid input with 400 and issue details', async () => {
     const res = await app.inject({
       method: 'POST',

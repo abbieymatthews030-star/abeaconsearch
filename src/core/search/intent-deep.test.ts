@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { detectIntent, wantsDeepWebSources } from './intent.js';
+import {
+  detectIntent,
+  queryVariants,
+  quotedPhrases,
+  spellingVariant,
+  wantsDeepWebSources,
+} from './intent.js';
 
 describe('detectIntent for research questions', () => {
   it('routes technical, legal, cyber, psychology, and government questions as questions', () => {
@@ -60,6 +66,30 @@ describe('wantsDeepWebSources', () => {
     expect(wantsDeepWebSources('systematic review evidence', 'research')).toBe(true);
     expect(wantsDeepWebSources('images of alpine lakes', 'image')).toBe(false);
     expect(wantsDeepWebSources('github login', 'navigation')).toBe(false);
+  });
+
+  it('corrects common misspellings and preserves explicit phrases', () => {
+    expect(spellingVariant('seperate goverment seach')).toBe('separate government search');
+    expect(quotedPhrases('compare "exact phrase" and “second phrase”')).toEqual([
+      'exact phrase',
+      'second phrase',
+    ]);
+    expect(queryVariants('"exact phrase"', 'general')[0]).toBe('"exact phrase"');
+  });
+
+  it('rewrites question, navigation, research, and location forms with intent context', () => {
+    expect(queryVariants('What is CRISPR?', 'question')).toEqual(
+      expect.arrayContaining(['What is CRISPR?', 'CRISPR']),
+    );
+    expect(queryVariants('GitHub login', 'navigation')).toEqual(
+      expect.arrayContaining(['GitHub login official website']),
+    );
+    expect(queryVariants('graph neural networks', 'research')).toEqual(
+      expect.arrayContaining(['graph neural networks research paper evidence']),
+    );
+    expect(queryVariants('Coles near me', 'location')).toEqual(
+      expect.arrayContaining(['Coles near me map directions hours']),
+    );
   });
 
   it('includes deep sources for a person query that names a paper or DOI', () => {

@@ -64,6 +64,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Query rewriting and corrections:** quoted phrases are enforced in the local
+  index, common misspellings and intent-aware rewrites are reused by web search,
+  and empty/error cards surface did-you-mean suggestions.
 - **Search result filters:** universal queries now support date range, language,
   region, file type, source type, and recency controls with provider metadata in
   each hit and explicit UI labels for locale-derived values.

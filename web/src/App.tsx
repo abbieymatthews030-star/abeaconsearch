@@ -1680,6 +1680,7 @@ function SearchView({
           </p>
           {currentResult?.rewrites?.length ? (
             <div className="empty__actions">
+              <strong>Did you mean:</strong>
               {currentResult.rewrites?.map((rewrite) => (
                 <button
                   key={rewrite}
@@ -1687,7 +1688,7 @@ function SearchView({
                   className="chip"
                   onClick={() => pickSuggestion(rewrite)}
                 >
-                  Try “{rewrite}”
+                  {rewrite}
                 </button>
               ))}
             </div>

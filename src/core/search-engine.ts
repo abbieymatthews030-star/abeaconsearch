@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import MiniSearch from 'minisearch';
 import { highlight, makeSnippet, normalizeWhitespace, slugify, tokenize } from './text.js';
+import { quotedPhrases } from './search/intent.js';
 import { roundMs } from './timing.js';
 import type {
   BeaconDocument,
@@ -197,7 +198,15 @@ export class SearchEngine {
       }
     }
 
+    const phrases = quotedPhrases(q).map((phrase) => tokenize(phrase).join(' '));
+    const phraseMatches = ({ doc }: { doc: BeaconDocument }) => {
+      if (phrases.length === 0) return true;
+      const haystack = tokenize(`${doc.title} ${doc.body} ${doc.tags.join(' ')}`).join(' ');
+      return phrases.every((phrase) => phrase.length > 0 && haystack.includes(phrase));
+    };
+
     const filtered = ranked.filter(({ doc }) => {
+      if (!phraseMatches({ doc })) return false;
       if (query.source && doc.source !== query.source) return false;
       if (query.tags.length > 0 && !query.tags.every((tag) => doc.tags.includes(tag))) return false;
       return true;
@@ -311,11 +320,14 @@ export class SearchEngine {
     const query = q.trim();
     if (!query) return [];
     const prefix = query.toLowerCase();
-    return topTermsFromSearch(
+    const completions = topTermsFromSearch(
       this.mini.search(query, { prefix: true, fuzzy: FUZZY_FACTOR }),
       (term) => term.toLowerCase().startsWith(prefix),
       limit,
     );
+    if (completions.length > 0) return completions;
+    const correction = this.didYouMean(query);
+    return correction ? [correction] : [];
   }
 
   stats(indexFile: string): IndexStats {
