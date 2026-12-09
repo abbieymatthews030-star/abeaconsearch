@@ -24,8 +24,18 @@ function clip(value: unknown, max = 320): string | undefined {
   return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
 }
 
-function webHit(title: string, url: string, snippet?: string): WebResult {
-  return snippet ? { title, url, snippet } : { title, url };
+function webHit(
+  title: string,
+  url: string,
+  snippet?: string,
+  publishedAt?: string,
+): WebResult {
+  return {
+    title,
+    url,
+    ...(snippet ? { snippet } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
+  };
 }
 
 function asHttpUrl(value: unknown): string | undefined {
@@ -37,6 +47,12 @@ function asHttpUrl(value: unknown): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function dateFromCrawlTimestamp(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !/^\d{14}$/.test(value)) return undefined;
+  const iso = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+  return Number.isNaN(Date.parse(iso)) ? undefined : iso;
 }
 
 async function getJson<T>(
@@ -114,6 +130,7 @@ export class WaybackMachineProvider implements WebSearchProvider {
           clip(
             [year ? `Captured ${year}` : undefined, 'Internet Archive Wayback Machine'].join(' · '),
           ),
+          dateFromCrawlTimestamp(timestamp),
         ),
       );
     }
@@ -184,6 +201,7 @@ export class CommonCrawlProvider implements WebSearchProvider {
             pageUrl,
             pageUrl,
             clip([year ? `Crawled ${year}` : undefined, 'Common Crawl index'].join(' · ')),
+            dateFromCrawlTimestamp(row.timestamp),
           ),
         );
       } catch {
@@ -241,7 +259,7 @@ export class HackerNewsProvider implements WebSearchProvider {
         ]
           .filter(Boolean)
           .join(' · ');
-        return webHit(title, url, clip(snippet));
+        return webHit(title, url, clip(snippet), hit.created_at?.slice(0, 10));
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, capped);
@@ -325,7 +343,7 @@ export class RedditProvider implements WebSearchProvider {
         ]
           .filter(Boolean)
           .join(' · ');
-        return webHit(post.title, url, clip(snippet));
+        return webHit(post.title, url, clip(snippet), created);
       })
       .filter((hit): hit is WebResult => hit !== null)
       .slice(0, capped);

@@ -4,7 +4,7 @@ import {
   isSeoMegaDomain,
   type SourceType,
 } from './source-type.js';
-import type { DisplayHit } from './types.js';
+import type { DisplayHit, SearchIntent, SearchMode } from './types.js';
 
 export interface RankableHit {
   hit: DisplayHit;
@@ -43,6 +43,36 @@ function ageBonus(
   return { bonus: 0 };
 }
 
+const RECENCY_QUERY_RE =
+  /\b(today|latest|breaking|live now|recent|current|updated|update|news|score|weather|stock price)\b/i;
+
+function freshnessBonus(
+  publishedAt: string | undefined,
+  query: string,
+  intent: SearchIntent,
+  now: Date,
+): { bonus: number; reason?: string } {
+  const currentYearMention = /\b(20\d{2})\b/.exec(query);
+  const mentionsCurrentYear =
+    intent === 'question' &&
+    currentYearMention != null &&
+    Number(currentYearMention[1]) >= now.getUTCFullYear() - 1;
+  if (!publishedAt || (!RECENCY_QUERY_RE.test(query) && !mentionsCurrentYear)) {
+    return { bonus: 0 };
+  }
+  const published = new Date(publishedAt);
+  const ageMs = now.getTime() - published.getTime();
+  if (!Number.isFinite(ageMs)) return { bonus: 0 };
+  if (ageMs < 0) return { bonus: -0.1, reason: 'future-dated source' };
+  const days = ageMs / 86_400_000;
+  if (days <= 2) return { bonus: 1.1, reason: 'very recent source' };
+  if (days <= 7) return { bonus: 0.8, reason: 'recent source' };
+  if (days <= 30) return { bonus: 0.45, reason: 'recent source' };
+  if (days <= 90) return { bonus: 0.15, reason: 'relatively recent source' };
+  if (days >= 365) return { bonus: -0.2, reason: 'stale for a time-sensitive query' };
+  return { bonus: 0 };
+}
+
 function typeBonus(type: SourceType): { bonus: number; reason: string } {
   switch (type) {
     case 'official':
@@ -69,10 +99,10 @@ function typeBonus(type: SourceType): { bonus: number; reason: string } {
 export function rerankHits(
   items: RankableHit[],
   query: string,
-  options: { now?: Date } = {},
+  options: { now?: Date; mode?: SearchMode; intent?: SearchIntent } = {},
 ): RerankedHit[] {
-  const nowYear = (options.now ?? new Date()).getUTCFullYear();
-  void query;
+  const now = options.now ?? new Date();
+  const mode = options.mode ?? 'deep';
   const ranked: RerankedHit[] = items.map((item) => {
     const sourceType = classifySourceType({
       url: item.hit.url,
@@ -82,27 +112,39 @@ export function rerankHits(
     const reasons: string[] = [];
     let score = item.hit.score;
 
-    const typed = typeBonus(sourceType);
-    score += typed.bonus;
-    reasons.push(typed.reason);
-
     const domain = item.domain ?? item.hit.domain;
-    if (isIndieDomain(domain)) {
-      score += 0.55;
-      reasons.push('small / independent domain');
-    }
-    if (isSeoMegaDomain(domain)) {
-      score -= 1.15;
-      reasons.push('large SEO site demoted');
+    if (mode === 'deep') {
+      const typed = typeBonus(sourceType);
+      score += typed.bonus;
+      reasons.push(typed.reason);
+      if (isIndieDomain(domain)) {
+        score += 0.55;
+        reasons.push('small / independent domain');
+      }
+      if (isSeoMegaDomain(domain)) {
+        score -= 1.15;
+        reasons.push('large SEO site demoted');
+      }
     }
 
-    const age = ageBonus(item.publishedAt ?? item.hit.updatedAt, nowYear);
-    score += age.bonus;
-    if (age.reason) reasons.push(age.reason);
-
-    if (item.hit.origin === 'index') {
+    if (item.hit.origin === 'index' && mode === 'deep') {
       score += 0.25;
       reasons.push('local index');
+    }
+
+    const freshness = freshnessBonus(
+      item.publishedAt ?? item.hit.updatedAt,
+      query,
+      options.intent ?? 'general',
+      now,
+    );
+    score += freshness.bonus;
+    if (freshness.reason) reasons.push(freshness.reason);
+
+    if (mode === 'deep' && !freshness.reason) {
+      const age = ageBonus(item.publishedAt ?? item.hit.updatedAt, now.getUTCFullYear());
+      score += age.bonus;
+      if (age.reason) reasons.push(age.reason);
     }
 
     const nextHit: DisplayHit & { sourceType: SourceType; rankReasons: string[]; score: number } = {
@@ -119,4 +161,35 @@ export function rerankHits(
 
   ranked.sort((a, b) => b.hit.score - a.hit.score);
   return ranked;
+}
+
+/**
+ * Interleave score-ordered results by domain while preserving each domain's
+ * internal order. This reduces repeated-domain clusters without duplicating
+ * URL-title deduplication.
+ */
+export function diversifyByDomain<T extends { domain?: string }>(items: T[]): T[] {
+  const buckets = new Map<string, T[]>();
+  const unscoped: T[] = [];
+  for (const item of items) {
+    if (!item.domain) {
+      unscoped.push(item);
+      continue;
+    }
+    const key = item.domain.toLowerCase();
+    const bucket = buckets.get(key) ?? [];
+    bucket.push(item);
+    buckets.set(key, bucket);
+  }
+
+  const ordered: T[] = [];
+  const queue = [...buckets.values()];
+  if (unscoped.length > 0) queue.push(unscoped);
+  while (queue.some((bucket) => bucket.length > 0)) {
+    for (const bucket of queue) {
+      const next = bucket.shift();
+      if (next) ordered.push(next);
+    }
+  }
+  return ordered;
 }

@@ -82,6 +82,7 @@ describe('longtail providers', () => {
         title: 'http://example.com/',
         url: 'https://web.archive.org/web/20020120142510/http://example.com/',
         snippet: 'Captured 2002 · Internet Archive Wayback Machine',
+        publishedAt: '2002-01-20',
       },
     ]);
   });
@@ -116,6 +117,7 @@ describe('longtail providers', () => {
     expect(hits).toHaveLength(2);
     expect(hits[0]?.url).toBe('https://example.com/page');
     expect(hits[0]?.snippet).toContain('Common Crawl');
+    expect(hits[0]?.publishedAt).toBe('2024-01-01');
   });
 
   it('does not misuse archive URL indexes as full-text search engines', async () => {
@@ -170,6 +172,7 @@ describe('longtail providers', () => {
         title: 'Show HN: Beacon',
         url: 'https://example.com/beacon',
         snippet: '42 points · 7 comments · by alice · 2024-01-02',
+        publishedAt: '2024-01-02',
       },
     ]);
   });
@@ -198,6 +201,7 @@ describe('longtail providers', () => {
     expect(hits[0]?.title).toBe('Anyone using MiniSearch?');
     expect(hits[0]?.url).toContain('reddit.com/r/node/comments/abc');
     expect(hits[0]?.snippet).toContain('r/node');
+    expect(hits[0]?.publishedAt).toBe('2023-11-14');
   });
 
   it('maps Marginalia API results with the public key header', async () => {

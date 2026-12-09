@@ -11,8 +11,8 @@ import type { AnnotatedWebResult, WebBackend } from './fanout.js';
 import { fanOutWebSearch } from './fanout.js';
 import { buildQueryRewrites, buildSearchActions, detectIntent, stripQuotes } from './intent.js';
 import { canonicalUrl, domainOf, scoreMatch, significantTokens, titleKey } from './relevance.js';
-import { rerankHits } from './rerank.js';
-import { classifySourceType, type SourceType } from './source-type.js';
+import { diversifyByDomain, rerankHits } from './rerank.js';
+import type { SourceType } from './source-type.js';
 import type {
   DisplayHit,
   InvestigationOptions,
@@ -122,8 +122,8 @@ function compareRanked(sort: SearchQuery['sort'], a: Ranked, b: Ranked): number 
     return a.plainTitle.localeCompare(b.plainTitle) || b.hit.score - a.hit.score;
   }
   if (sort === 'newest' || sort === 'oldest') {
-    const av = a.hit.updatedAt ?? '';
-    const bv = b.hit.updatedAt ?? '';
+    const av = a.publishedAt ?? a.hit.updatedAt ?? '';
+    const bv = b.publishedAt ?? b.hit.updatedAt ?? '';
     if (av !== bv) {
       if (!av) return 1;
       if (!bv) return -1;
@@ -161,6 +161,12 @@ function dedupe(items: Ranked[]): Ranked[] {
         existing.plainTitle = item.plainTitle;
         existing.domain = item.domain;
         existing.summaryReady = item.summaryReady;
+      }
+      if (
+        item.publishedAt &&
+        (!existing.publishedAt || item.publishedAt.localeCompare(existing.publishedAt) > 0)
+      ) {
+        existing.publishedAt = item.publishedAt;
       }
       continue;
     }
@@ -343,7 +349,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    const publishedAt = publishedAtFromSnippet(snippet);
+    const publishedAt = result.publishedAt ?? publishedAtFromSnippet(snippet);
     return {
       hit: {
         id: `web:${canonicalUrl(result.url)}`,
@@ -371,37 +377,20 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
     domain: item.domain,
     publishedAt: item.publishedAt ?? item.hit.updatedAt,
   }));
-  const reranked =
-    mode === 'deep'
-      ? rerankHits(rankable, stripQuotes(query)).map((item) => ({
-          hit: item.hit,
-          plainTitle: item.plainTitle,
-          domain: item.domain,
-          summaryReady:
-            deduped.find((row) => row.hit.id === item.hit.id)?.summaryReady ??
-            item.hit.origin === 'web',
-          publishedAt: item.publishedAt,
-        }))
-      : rankable.map((item) => ({
-          ...item,
-          hit: {
-            ...item.hit,
-            sourceType: classifySourceType({
-              url: item.hit.url,
-              domain: item.domain,
-              provider: item.hit.provider,
-            }),
-            rankReasons: [],
-          },
-          summaryReady:
-            deduped.find((row) => row.hit.id === item.hit.id)?.summaryReady ??
-            item.hit.origin === 'web',
-        }));
+  const reranked = rerankHits(rankable, stripQuotes(query), { mode, intent }).map((item) => ({
+    hit: item.hit,
+    plainTitle: item.plainTitle,
+    domain: item.domain,
+    summaryReady:
+      deduped.find((row) => row.hit.id === item.hit.id)?.summaryReady ?? item.hit.origin === 'web',
+    publishedAt: item.publishedAt,
+  }));
 
   const eligible = reranked.filter((item) => passesFilters(item, search));
-  const merged = eligible
+  const sorted = eligible
     .filter((item) => !options.sourceType || item.hit.sourceType === options.sourceType)
     .sort((a, b) => compareRanked(search.sort, a, b));
+  const merged = search.sort === 'relevance' ? diversifyByDomain(sorted) : sorted;
   const page = merged.slice(options.search.offset, options.search.offset + options.search.limit);
 
   const sourceTypeFacets: Partial<Record<SourceType, number>> = {};

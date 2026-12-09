@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rerankHits } from './rerank.js';
+import { diversifyByDomain, rerankHits } from './rerank.js';
 import { classifySourceType } from './source-type.js';
 import type { DisplayHit } from './types.js';
 
@@ -105,5 +105,65 @@ describe('rerankHits', () => {
     const mega = ranked.find((row) => row.hit.id === 'mega');
     expect(mega?.hit.rankReasons.some((r) => /SEO/i.test(r))).toBe(true);
     expect(indie!.hit.score).toBeGreaterThan(mega!.hit.score);
+  });
+
+  it('boosts recent sources only for a time-sensitive query', () => {
+    const ranked = rerankHits(
+      [
+        {
+          hit: hit({
+            id: 'old',
+            title: 'Latest release notes',
+            provider: 'DuckDuckGo',
+            url: 'https://example.com/old',
+            domain: 'example.com',
+            score: 4,
+          }),
+          plainTitle: 'Latest release notes',
+          domain: 'example.com',
+          publishedAt: '2023-01-01',
+        },
+        {
+          hit: hit({
+            id: 'new',
+            title: 'Latest release notes',
+            provider: 'DuckDuckGo',
+            url: 'https://news.example/new',
+            domain: 'news.example',
+            score: 4,
+          }),
+          plainTitle: 'Latest release notes',
+          domain: 'news.example',
+          publishedAt: '2026-12-01',
+        },
+      ],
+      'latest release notes',
+      {
+        mode: 'normal',
+        intent: 'question',
+        now: new Date('2026-12-08T00:00:00Z'),
+      },
+    );
+
+    expect(ranked[0]?.hit.id).toBe('new');
+    expect(ranked[0]?.hit.rankReasons).toContain('recent source');
+    expect(ranked[1]?.hit.rankReasons).toContain('stale for a time-sensitive query');
+  });
+
+  it('interleaves repeated domains without changing within-domain order', () => {
+    const items = [
+      { domain: 'a.example', id: 'a1' },
+      { domain: 'a.example', id: 'a2' },
+      { domain: 'b.example', id: 'b1' },
+      { domain: 'a.example', id: 'a3' },
+      { domain: 'c.example', id: 'c1' },
+    ];
+    expect(diversifyByDomain(items).map((item) => item.id)).toEqual([
+      'a1',
+      'b1',
+      'c1',
+      'a2',
+      'a3',
+    ]);
   });
 });

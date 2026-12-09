@@ -46,6 +46,7 @@ function usableHits(value: unknown): { hits: WebResult[]; rejected: number } {
     if (typeof candidate.title !== 'string' || candidate.title.trim().length === 0) return false;
     if (typeof candidate.url !== 'string') return false;
     if (candidate.snippet !== undefined && typeof candidate.snippet !== 'string') return false;
+    if (candidate.publishedAt !== undefined && typeof candidate.publishedAt !== 'string') return false;
     try {
       const url = new URL(candidate.url);
       return url.protocol === 'http:' || url.protocol === 'https:';

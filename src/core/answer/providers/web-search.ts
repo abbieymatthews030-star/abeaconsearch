@@ -20,6 +20,8 @@ export interface WebResult {
   title: string;
   url: string;
   snippet?: string;
+  /** ISO publication/capture date when the provider supplies one. */
+  publishedAt?: string;
 }
 
 export interface WebSearchProvider {

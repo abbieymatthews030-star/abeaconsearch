@@ -651,6 +651,74 @@ describe('runUniversalSearch', () => {
     ]);
   });
 
+  it('orders repeated domains with other sources in relevance mode', async () => {
+    const result = await runUniversalSearch({
+      query: 'climate change',
+      search: searchQuery('climate change'),
+      engine: new SearchEngine(),
+      config,
+      backends: [
+        backend('Search', async () => [
+          {
+            title: 'Climate change report one',
+            url: 'https://example.com/one',
+            snippet: 'Climate change report one.',
+          },
+          {
+            title: 'Climate change report two',
+            url: 'https://example.com/two',
+            snippet: 'Climate change report two.',
+          },
+          {
+            title: 'Climate change report three',
+            url: 'https://example.com/three',
+            snippet: 'Climate change report three.',
+          },
+          {
+            title: 'Climate change independent report',
+            url: 'https://indie.example/report',
+            snippet: 'Climate change independent report.',
+          },
+        ]),
+      ],
+    });
+
+    expect(result.results.slice(0, 3).map((hit) => hit.domain)).toEqual([
+      'example.com',
+      'indie.example',
+      'example.com',
+    ]);
+  });
+
+  it('uses provider publication dates to rank time-sensitive results', async () => {
+    const veryRecent = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const result = await runUniversalSearch({
+      query: 'latest release notes',
+      search: searchQuery('latest release notes'),
+      engine: new SearchEngine(),
+      config,
+      backends: [
+        backend('Search', async () => [
+          {
+            title: 'Latest release notes',
+            url: 'https://example.com/old',
+            snippet: 'Latest release notes archive.',
+            publishedAt: '2023-01-01',
+          },
+          {
+            title: 'Latest release notes',
+            url: 'https://news.example/new',
+            snippet: 'Latest release notes today.',
+            publishedAt: veryRecent,
+          },
+        ]),
+      ],
+    });
+
+    expect(result.results[0]?.url).toBe('https://news.example/new');
+    expect(result.results[0]?.rankReasons).toContain('very recent source');
+  });
+
   it('runs targeted queries for primary sources, counterevidence, and archives', async () => {
     const queries: string[] = [];
     const result = await runUniversalSearch({
