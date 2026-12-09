@@ -719,6 +719,63 @@ describe('runUniversalSearch', () => {
     expect(result.results[0]?.rankReasons).toContain('very recent source');
   });
 
+  it('applies date, locale, file, source-type, and recency filters together', async () => {
+    const recent = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const search = {
+      ...searchQuery('latest UK pdf report'),
+      dateFrom: '2025-01-01',
+      dateTo: '2099-01-01',
+      language: 'en',
+      region: 'GB',
+      fileType: 'pdf',
+      recency: 'week' as const,
+      sourceType: 'official' as const,
+    };
+    const result = await runUniversalSearch({
+      query: search.q,
+      search,
+      engine: new SearchEngine(),
+      config,
+      backends: [
+        backend('Search', async () => [
+          {
+            title: 'Latest UK PDF report',
+            url: 'https://www.gov.uk/report.pdf',
+            snippet: 'Latest UK PDF report from the official source.',
+            publishedAt: recent,
+            language: 'en',
+            region: 'GB',
+          },
+          {
+            title: 'Latest UK PDF report in France',
+            url: 'https://www.gov.fr/report.pdf',
+            snippet: 'Latest UK PDF report in French.',
+            publishedAt: recent,
+            language: 'fr',
+            region: 'FR',
+          },
+          {
+            title: 'Latest UK HTML report',
+            url: 'https://www.gov.uk/report',
+            snippet: 'Latest UK HTML report.',
+            publishedAt: recent,
+            language: 'en',
+            region: 'GB',
+          },
+        ]),
+      ],
+    });
+
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0]?.url).toBe('https://www.gov.uk/report.pdf');
+    expect(result.results[0]).toMatchObject({
+      language: 'en',
+      region: 'GB',
+      fileType: 'pdf',
+      sourceType: 'official',
+    });
+  });
+
   it('runs targeted queries for primary sources, counterevidence, and archives', async () => {
     const queries: string[] = [];
     const result = await runUniversalSearch({

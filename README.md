@@ -196,6 +196,11 @@ available as `beacon`.
 | `GET`    | `/api/images`         | Image search (`?q=&limit=&offset=`)                                                                                                                                   |
 | `GET`    | `/api/images/proxy`   | Proxy an allowlisted thumbnail (`?url=`)                                                                                                                              |
 
+Universal `/api/query` requests also accept `dateFrom=YYYY-MM-DD`,
+`dateTo=YYYY-MM-DD`, `language=`, `region=`, `fileType=`, `sourceType=`, and
+`recency=day|week|month|year`. Date/recency/file filters require result metadata;
+language and region are best-effort when providers do not publish locale data.
+
 ### Search response
 
 ```jsonc

@@ -47,6 +47,9 @@ function usableHits(value: unknown): { hits: WebResult[]; rejected: number } {
     if (typeof candidate.url !== 'string') return false;
     if (candidate.snippet !== undefined && typeof candidate.snippet !== 'string') return false;
     if (candidate.publishedAt !== undefined && typeof candidate.publishedAt !== 'string') return false;
+    if (candidate.language !== undefined && typeof candidate.language !== 'string') return false;
+    if (candidate.region !== undefined && typeof candidate.region !== 'string') return false;
+    if (candidate.fileType !== undefined && typeof candidate.fileType !== 'string') return false;
     try {
       const url = new URL(candidate.url);
       return url.protocol === 'http:' || url.protocol === 'https:';

@@ -839,6 +839,14 @@ function SearchView({
   const [activeSourceType, setActiveSourceType] = useState<
     'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic' | undefined
   >();
+  const [resultFilters, setResultFilters] = useState<{
+    dateFrom?: string;
+    dateTo?: string;
+    language?: string;
+    region?: string;
+    fileType?: string;
+    recency?: 'day' | 'week' | 'month' | 'year';
+  }>({});
   const [page, setPage] = useState(0);
   const [investigation, setInvestigation] = useState<InvestigationOptions>({
     preferPrimarySources: false,
@@ -961,6 +969,7 @@ function SearchView({
   }, [
     query,
     activeSourceType,
+    resultFilters,
     sort,
     searchMode,
     fuzzy,
@@ -1011,6 +1020,7 @@ function SearchView({
           investigation: Object.values(investigation).some(Boolean) ? investigation : undefined,
           mode: deepMode ? 'deep' : undefined,
           sourceType: activeSourceType,
+          ...resultFilters,
         },
         controller.signal,
       )
@@ -1040,6 +1050,7 @@ function SearchView({
     prefix,
     investigation,
     activeSourceType,
+    resultFilters,
     webMode,
     deepMode,
     torMode,
@@ -1458,6 +1469,140 @@ function SearchView({
         </div>
       )}
 
+      {!torMode && query.trim() && (
+        <details className="search__filters">
+          <summary>Search filters</summary>
+          <div className="search__filters-grid">
+            <label>
+              From
+              <input
+                type="date"
+                aria-label="Filter start date"
+                value={resultFilters.dateFrom ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    dateFrom: event.target.value || undefined,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              To
+              <input
+                type="date"
+                aria-label="Filter end date"
+                value={resultFilters.dateTo ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    dateTo: event.target.value || undefined,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              Recency
+              <select
+                aria-label="Recency filter"
+                value={resultFilters.recency ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    recency: (event.target.value ||
+                      undefined) as typeof resultFilters.recency,
+                  }))
+                }
+              >
+                <option value="">Any time</option>
+                <option value="day">Past day</option>
+                <option value="week">Past week</option>
+                <option value="month">Past month</option>
+                <option value="year">Past year</option>
+              </select>
+            </label>
+            <label>
+              Language
+              <select
+                aria-label="Language filter"
+                value={resultFilters.language ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    language: event.target.value || undefined,
+                  }))
+                }
+              >
+                <option value="">Any language</option>
+                <option value="en">English</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="es">Spanish</option>
+                <option value="it">Italian</option>
+                <option value="pt">Portuguese</option>
+                <option value="zh">Chinese</option>
+                <option value="ja">Japanese</option>
+                <option value="ko">Korean</option>
+              </select>
+            </label>
+            <label>
+              Region
+              <select
+                aria-label="Region filter"
+                value={resultFilters.region ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    region: event.target.value || undefined,
+                  }))
+                }
+              >
+                <option value="">Any region</option>
+                {['AU', 'CA', 'DE', 'FR', 'GB', 'IN', 'JP', 'US'].map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              File type
+              <select
+                aria-label="File type filter"
+                value={resultFilters.fileType ?? ''}
+                onChange={(event) =>
+                  setResultFilters((current) => ({
+                    ...current,
+                    fileType: event.target.value || undefined,
+                  }))
+                }
+              >
+                <option value="">Any type</option>
+                {['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'csv', 'md', 'json'].map(
+                  (type) => (
+                    <option key={type} value={type}>
+                      {type.toUpperCase()}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => setResultFilters({})}
+              disabled={Object.values(resultFilters).every((value) => !value)}
+            >
+              Clear filters
+            </button>
+          </div>
+          <p className="search__filters-note">
+            Language and region use provider metadata; sources without locale metadata stay
+            visible. Date and file filters require result metadata.
+          </p>
+        </details>
+      )}
+
       <ol
         className={
           loading && result && result.query !== query.trim() ? 'results results--stale' : 'results'
@@ -1500,6 +1645,12 @@ function SearchView({
             )}
             <div className="result__foot">
               {hit.sourceType && <span className="result__source">{hit.sourceType}</span>}
+              {hit.language && <span className="result__source">{hit.language}</span>}
+              {hit.region && <span className="result__source">{hit.region}</span>}
+              {hit.fileType && <span className="result__source">{hit.fileType.toUpperCase()}</span>}
+              {hit.publishedAt && (
+                <time dateTime={hit.publishedAt}>{relativeTime(hit.publishedAt, region)}</time>
+              )}
               <span className="result__source">
                 {hit.origin === 'web' ? `Web · ${hit.provider}` : hit.provider}
               </span>

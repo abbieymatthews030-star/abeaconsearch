@@ -119,6 +119,7 @@ describe('deep keyless providers', () => {
         title: 'A Semantic Search Paper',
         url: 'https://www.semanticscholar.org/paper/example',
         snippet: '2025 · Ada Lovelace, Grace Hopper · A short abstract.',
+        publishedAt: '2025-01-01',
       },
     ]);
     expect(String(fetchImpl.mock.calls.at(0)?.at(0))).toContain(
@@ -147,6 +148,7 @@ describe('deep keyless providers', () => {
         title: 'Quantum widgets',
         url: 'https://example.edu/paper',
         snippet: '2024 · Quantum widgets matter',
+        publishedAt: '2024-01-01',
       },
     ]);
     const calledUrl = fetchImpl.mock.calls.at(0)?.at(0);
@@ -217,6 +219,7 @@ describe('deep keyless providers', () => {
       title: 'CRISPR review',
       url: 'https://pubmed.ncbi.nlm.nih.gov/12345/',
       snippet: '2019 · Nature',
+      publishedAt: '2019-01-01',
     });
   });
 
@@ -262,6 +265,7 @@ describe('deep keyless providers', () => {
         title: 'Goody Two-Shoes',
         url: 'https://archive.org/details/goodytwoshoes00newy',
         snippet: '1766 · texts · A children book',
+        publishedAt: '1766-01-01',
       },
     ]);
 
@@ -285,6 +289,7 @@ describe('deep keyless providers', () => {
         title: 'Example Book',
         url: 'https://openlibrary.org/works/OL1W',
         snippet: '1842 · Ada Lovelace',
+        publishedAt: '1842-01-01',
       },
     ]);
 
@@ -310,6 +315,7 @@ describe('deep keyless providers', () => {
         title: 'Open Access Study',
         url: 'https://doi.org/10.1234/oa',
         snippet: '2021 · OA Journal',
+        publishedAt: '2021-01-01',
       },
     ]);
 
@@ -333,6 +339,7 @@ describe('deep keyless providers', () => {
         title: 'Lincoln portrait',
         url: 'https://www.loc.gov/item/123/',
         snippet: '1863 · Photograph',
+        publishedAt: '1863-01-01',
       },
     ]);
 
@@ -356,6 +363,7 @@ describe('deep keyless providers', () => {
         title: 'Alice in Wonderland',
         url: 'https://www.gutenberg.org/ebooks/11',
         snippet: 'Carroll, Lewis · en',
+        language: 'en',
       },
     ]);
   });

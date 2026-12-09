@@ -64,6 +64,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Search result filters:** universal queries now support date range, language,
+  region, file type, source type, and recency controls with provider metadata in
+  each hit and explicit UI labels for locale-derived values.
 - **Natural-language intent routing:** the TypeScript universal box now separates
   question, person, location, network, domain/IP, calculation, and plate
   intents. Embedded targets route to lookups, while "my IP / Wi-Fi / DNS"

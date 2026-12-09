@@ -53,6 +53,14 @@ export interface DisplayHit {
   tags: string[];
   /** Index `updatedAt`, when this hit came from a stored document. Absent for live web hits. */
   updatedAt?: string;
+  /** Provider publication/capture date, when available. */
+  publishedAt?: string;
+  /** ISO-like language code supplied by the provider, when available. */
+  language?: string;
+  /** Country/region inferred from provider metadata or URL. */
+  region?: string;
+  /** Lowercase file extension, when the result points to a document. */
+  fileType?: string;
   /** Coarse publisher kind for filtering and badges. */
   sourceType?: SourceType;
   /** Why this hit ranked where it did after the indie/primary-aware rerank. */

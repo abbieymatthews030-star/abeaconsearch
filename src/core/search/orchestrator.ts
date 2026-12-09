@@ -9,6 +9,12 @@ import { roundMs } from '../timing.js';
 import type { BeaconDocument, SearchQuery, SearchResponse } from '../types.js';
 import type { AnnotatedWebResult, WebBackend } from './fanout.js';
 import { fanOutWebSearch } from './fanout.js';
+import {
+  inferFileType,
+  inferRegion,
+  normalizeLanguage,
+  passesResultFilters,
+} from './filters.js';
 import { buildQueryRewrites, buildSearchActions, detectIntent, stripQuotes } from './intent.js';
 import { canonicalUrl, domainOf, scoreMatch, significantTokens, titleKey } from './relevance.js';
 import { diversifyByDomain, rerankHits } from './rerank.js';
@@ -113,8 +119,15 @@ function passesFilters(item: Ranked, search: SearchQuery, sourceType?: SourceTyp
   if (search.tags.length > 0 && !search.tags.every((tag) => item.hit.tags.includes(tag))) {
     return false;
   }
-  if (sourceType && item.hit.sourceType !== sourceType) return false;
-  return true;
+  return passesResultFilters(item.hit, {
+    dateFrom: search.dateFrom,
+    dateTo: search.dateTo,
+    language: search.language,
+    region: search.region,
+    fileType: search.fileType,
+    sourceType: sourceType ?? search.sourceType,
+    recency: search.recency,
+  });
 }
 
 function compareRanked(sort: SearchQuery['sort'], a: Ranked, b: Ranked): number {
@@ -361,6 +374,10 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
         provider: result.provider,
         score: scoreMatch(stripQuotes(query), result.title, snippet),
         tags: [],
+        publishedAt,
+        language: normalizeLanguage(result.language),
+        region: result.region?.toUpperCase() || inferRegion(result.url),
+        fileType: result.fileType?.toLowerCase() || inferFileType(result.url),
       },
       plainTitle: result.title,
       domain,
@@ -386,10 +403,10 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
     publishedAt: item.publishedAt,
   }));
 
-  const eligible = reranked.filter((item) => passesFilters(item, search));
-  const sorted = eligible
-    .filter((item) => !options.sourceType || item.hit.sourceType === options.sourceType)
-    .sort((a, b) => compareRanked(search.sort, a, b));
+  const eligible = reranked.filter((item) =>
+    passesFilters(item, search, options.sourceType ?? search.sourceType),
+  );
+  const sorted = eligible.sort((a, b) => compareRanked(search.sort, a, b));
   const merged = search.sort === 'relevance' ? diversifyByDomain(sorted) : sorted;
   const page = merged.slice(options.search.offset, options.search.offset + options.search.limit);
 

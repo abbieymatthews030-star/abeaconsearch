@@ -310,6 +310,12 @@ export interface SearchParams {
   mode?: 'normal' | 'deep';
   /** Filter results to one source type. */
   sourceType?: 'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic';
+  dateFrom?: string;
+  dateTo?: string;
+  language?: string;
+  region?: string;
+  fileType?: string;
+  recency?: 'day' | 'week' | 'month' | 'year';
 }
 
 function appendCommonParams(qs: URLSearchParams, params: SearchParams): void {
@@ -325,6 +331,12 @@ function appendCommonParams(qs: URLSearchParams, params: SearchParams): void {
   if (params.tor) qs.set('tor', 'true');
   if (params.mode === 'deep') qs.set('mode', 'deep');
   if (params.sourceType) qs.set('sourceType', params.sourceType);
+  if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
+  if (params.dateTo) qs.set('dateTo', params.dateTo);
+  if (params.language) qs.set('language', params.language);
+  if (params.region) qs.set('region', params.region);
+  if (params.fileType) qs.set('fileType', params.fileType);
+  if (params.recency) qs.set('recency', params.recency);
   for (const tag of params.tags ?? []) qs.append('tags', tag);
 }
 

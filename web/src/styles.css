@@ -1068,6 +1068,52 @@ button {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
+
+.search__filters {
+  margin: 0.85rem 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px dashed var(--hair);
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.search__filters summary {
+  cursor: pointer;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.search__filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  align-items: end;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+}
+
+.search__filters-grid label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.search__filters-grid input,
+.search__filters-grid select {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--hair);
+  background: var(--panel);
+  color: var(--fg);
+  padding: 0.4rem 0.45rem;
+  font: inherit;
+}
+
+.search__filters-note {
+  margin: 0.65rem 0 0;
+  color: var(--faint);
+  line-height: 1.45;
+}
+
 /* Pager */
 .pager {
   display: flex;

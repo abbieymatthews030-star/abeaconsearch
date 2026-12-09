@@ -304,3 +304,58 @@ test('natural-language network queries show request context without host claims'
   await expect(card).toContainText('Connected to Beacon');
   await expect(card).toContainText(/cannot determine.*Wi-Fi/i);
 });
+
+test('search filters are sent to the API and show result metadata', async ({ page }) => {
+  let lastUrl = '';
+  await page.route('**/api/query*', async (route) => {
+    lastUrl = route.request().url();
+    const base = envelope('official report');
+    await fulfillJson(route, {
+      ...base,
+      results: [
+        {
+          ...base.results[0]!,
+          id: 'official-report',
+          title: 'Official report',
+          url: 'https://www.gov.uk/report.pdf',
+          domain: 'gov.uk',
+          provider: 'Mock official',
+          publishedAt: '2026-12-05',
+          language: 'en',
+          region: 'GB',
+          fileType: 'pdf',
+          sourceType: 'official',
+        },
+      ],
+    });
+  });
+
+  await page.goto('/');
+  await submitSearch(page, 'official report');
+  await page.getByText('Search filters', { exact: true }).click();
+  const filters = page.locator('.search__filters');
+  await filters.getByLabel('Filter start date').fill('2026-12-01');
+  await filters.getByLabel('Filter end date').fill('2026-12-31');
+  await filters.getByLabel('Recency filter').selectOption('month');
+  await filters.getByLabel('Language filter').selectOption('en');
+  await filters.getByLabel('Region filter').selectOption('GB');
+  await filters.getByLabel('File type filter').selectOption('pdf');
+
+  await expect
+    .poll(() => {
+      const url = new URL(lastUrl);
+      return [
+        url.searchParams.get('dateFrom'),
+        url.searchParams.get('dateTo'),
+        url.searchParams.get('recency'),
+        url.searchParams.get('language'),
+        url.searchParams.get('region'),
+        url.searchParams.get('fileType'),
+      ];
+    })
+    .toEqual(['2026-12-01', '2026-12-31', 'month', 'en', 'GB', 'pdf']);
+  const result = page.locator('.result').filter({ hasText: 'Official report' });
+  await expect(result).toContainText('PDF');
+  await expect(result).toContainText('GB');
+  await expect(result).toContainText('en');
+});

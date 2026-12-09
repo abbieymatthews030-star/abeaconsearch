@@ -53,6 +53,10 @@ export const DISPLAY_HIT_FIELDS = [
   'score',
   'tags',
   'updatedAt',
+  'publishedAt',
+  'language',
+  'region',
+  'fileType',
   'sourceType',
   'rankReasons',
 ] as const;

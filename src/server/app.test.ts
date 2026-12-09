@@ -347,6 +347,17 @@ describe('HTTP API', () => {
     }
   });
 
+  it('validates search filter values', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/query?q=report&web=off&dateFrom=12-01-2026&region=Great-Britain',
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().issues.some((issue: { path: string[] }) => issue.path.includes('dateFrom'))).toBe(
+      true,
+    );
+  });
+
   it('weaves an answer from the local index and cites its sources', async () => {
     await app.inject({
       method: 'POST',
