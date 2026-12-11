@@ -1,6 +1,7 @@
 /* eslint-disable no-console */
 /* global scheduler */
 import { DurableObject } from 'cloudflare:workers';
+import { allowRequest, cacheControlFor, isExpensiveApi, pruneBuckets } from './edge.js';
 
 /**
  * Cloudflare Containers front door for Beacon Search.
@@ -52,6 +53,7 @@ export class BeaconContainer extends DurableObject {
     super(ctx, env);
     this.starting = undefined;
     this.monitoring = undefined;
+    this.rates = new Map();
 
     void ctx.blockConcurrencyWhile(async () => {
       const container = ctx.container;
@@ -83,6 +85,9 @@ export class BeaconContainer extends DurableObject {
         await this.ctx.storage.put('containerRevision', CONTAINER_REVISION);
       }
     }
+
+    const limited = this.limitSearch(request);
+    if (limited) return limited;
 
     this.starting ??= this.startAndWaitForPort().finally(() => {
       this.starting = undefined;
@@ -140,6 +145,29 @@ export class BeaconContainer extends DurableObject {
     throw new Error(`Beacon container did not become ready on port ${CONTAINER_PORT}`);
   }
 
+  limitSearch(request) {
+    const url = new URL(request.url);
+    if (!isExpensiveApi(url.pathname)) return null;
+    const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+    const now = Date.now();
+    pruneBuckets(this.rates, now);
+    const decision = allowRequest(this.rates, ip, now);
+    if (decision.ok) return null;
+    return Response.json(
+      {
+        error: 'rate_limited',
+        message: 'Too many searches from this address. Try again shortly.',
+      },
+      {
+        status: 429,
+        headers: {
+          'retry-after': String(decision.retryAfter),
+          'cache-control': 'no-store',
+        },
+      },
+    );
+  }
+
   containerEnv() {
     const env = {
       PORT: String(CONTAINER_PORT),
@@ -177,13 +205,37 @@ export class BeaconContainer extends DurableObject {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === 'www.abeaconsearch.com' || (url.hostname === 'abeaconsearch.com' && url.protocol === 'http:')) {
       url.hostname = 'abeaconsearch.com';
       url.protocol = 'https:';
       return Response.redirect(url.toString(), 308);
     }
-    return env.BEACON_CONTAINER.getByName('primary').fetch(request);
+
+    const cacheControl = request.method === 'GET' ? cacheControlFor(url.pathname) : null;
+    const cacheKey =
+      cacheControl && !request.headers.has('authorization')
+        ? new Request(url.toString(), { method: 'GET' })
+        : null;
+    if (cacheKey) {
+      const hit = await caches.default.match(cacheKey);
+      if (hit) {
+        const cached = new Response(hit.body, hit);
+        cached.headers.set('x-beacon-edge', 'hit');
+        return cached;
+      }
+    }
+
+    const response = await env.BEACON_CONTAINER.getByName('primary').fetch(request);
+    if (!cacheKey || !response.ok || response.headers.has('set-cookie')) {
+      return response;
+    }
+
+    const stored = new Response(response.body, response);
+    stored.headers.set('cache-control', cacheControl);
+    stored.headers.set('x-beacon-edge', 'miss');
+    ctx.waitUntil(caches.default.put(cacheKey, stored.clone()));
+    return stored;
   },
 };

@@ -2,12 +2,16 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "abeaconsearch",
   "main": "cf/worker.js",
-  "compatibility_date": "2026-11-17",
+  "compatibility_date": "2026-12-12",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "observability": {
     "enabled": true,
   },
+  "routes": [
+    { "pattern": "abeaconsearch.com", "custom_domain": true },
+    { "pattern": "www.abeaconsearch.com", "custom_domain": true }
+  ],
   "containers": [
     {
       "class_name": "BeaconContainer",
