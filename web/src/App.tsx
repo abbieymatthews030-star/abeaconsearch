@@ -1217,8 +1217,9 @@ function SearchView({
           activeSuggestion >= 0 ? `search-suggest-${activeSuggestion}` : undefined
         }
       />
-      <button type="submit" className="search__submit" disabled={!input.trim()}>
-        Search
+      <button type="submit" className="search__submit" disabled={!input.trim() || loading} aria-busy={loading}>
+        {loading && <span className="search__spinner" aria-hidden="true" />}
+        <span>{loading ? 'Searching…' : 'Search'}</span>
       </button>
       {!torMode && (
         <button
@@ -1442,6 +1443,7 @@ function SearchView({
 
       {loading && query.trim() && (
         <p className="search__status" role="status">
+          <span className="search__spinner" aria-hidden="true" />
           {torMode
             ? 'Searching onion sources over Tor…'
             : 'Searching the web and preparing a sourced answer…'}
