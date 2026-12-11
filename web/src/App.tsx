@@ -796,6 +796,17 @@ export function App(): JSX.Element {
   );
 }
 
+function SearchButtonContent({ loading }: { loading: boolean }): JSX.Element {
+  return (
+    <>
+      <span className="search-button__label" data-loading={loading}>
+        Search
+      </span>
+      {loading && <span className="search-button__spinner" aria-hidden="true" />}
+    </>
+  );
+}
+
 function SearchView({
   input,
   recentQueries,
@@ -1159,67 +1170,73 @@ function SearchView({
   // shell leaves `data-stage="home"` — avoids duplicate brand chrome while typing.
   const showReady = Boolean(!input.trim() && !loading);
 
-  const submitSearch = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const q = input.trim();
+  const submitQuery = (q: string) => {
     if (!q) return;
     setSubmittedQuery(q);
     setSuggestOpen(false);
     setActiveSuggestion(-1);
+    setLoading(true);
     setRetryNonce((n) => n + 1);
   };
 
   const searchForm = (
     <form
       className={showReady ? 'search__box search__box--hero' : 'search__box'}
-      onSubmit={submitSearch}
+      onSubmit={(event) => {
+        event.preventDefault();
+        submitQuery(input.trim());
+      }}
       role="search"
     >
-      <input
-        type="search"
-        autoFocus
-        placeholder={showReady ? 'Ask, look up, or search…' : 'Search anything…'}
-        value={input}
-        onChange={(event) => {
-          setSubmittedQuery(null);
-          onInputChange(event.target.value);
-          setSuggestOpen(true);
-        }}
-        onFocus={() => setSuggestOpen(true)}
-        onBlur={() => setTimeout(() => setSuggestOpen(false), 120)}
-        onKeyDown={(event) => {
-          const open = suggestOpen && suggestions.length > 0;
-          if (event.key === 'Escape') {
-            setSuggestOpen(false);
-            setActiveSuggestion(-1);
-          } else if (event.key === 'ArrowDown') {
-            if (!open) return;
-            event.preventDefault();
-            setActiveSuggestion((i) => (i + 1) % suggestions.length);
-          } else if (event.key === 'ArrowUp') {
-            if (!open) return;
-            event.preventDefault();
-            setActiveSuggestion((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
-          } else if (event.key === 'Enter') {
-            const chosen = open ? suggestions[activeSuggestion]?.value : undefined;
-            if (!chosen) return;
-            event.preventDefault();
-            pickSuggestion(chosen);
+      <div className="search__field">
+        <input
+          type="search"
+          enterKeyHint="search"
+          autoFocus
+          placeholder={showReady ? 'Ask, look up, or search…' : 'Search anything…'}
+          value={input}
+          onChange={(event) => {
+            setSubmittedQuery(null);
+            onInputChange(event.target.value);
+            setSuggestOpen(true);
+          }}
+          onFocus={() => setSuggestOpen(true)}
+          onBlur={() => setTimeout(() => setSuggestOpen(false), 120)}
+          onKeyDown={(event) => {
+            const open = suggestOpen && suggestions.length > 0;
+            if (event.key === 'Escape') {
+              setSuggestOpen(false);
+              setActiveSuggestion(-1);
+            } else if (event.key === 'ArrowDown') {
+              if (!open) return;
+              event.preventDefault();
+              setActiveSuggestion((i) => (i + 1) % suggestions.length);
+            } else if (event.key === 'ArrowUp') {
+              if (!open) return;
+              event.preventDefault();
+              setActiveSuggestion((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+            } else if (event.key === 'Enter') {
+              const chosen = open ? suggestions[activeSuggestion]?.value : undefined;
+              if (!chosen) return;
+              event.preventDefault();
+              onInputChange(chosen);
+              submitQuery(chosen.trim());
+            }
+          }}
+          aria-label="Search query"
+          aria-autocomplete="list"
+          role="combobox"
+          aria-haspopup="listbox"
+          aria-expanded={suggestOpen && suggestions.length > 0}
+          aria-controls="search-suggest-list"
+          aria-activedescendant={
+            activeSuggestion >= 0 ? `search-suggest-${activeSuggestion}` : undefined
           }
-        }}
-        aria-label="Search query"
-        aria-autocomplete="list"
-        role="combobox"
-        aria-haspopup="listbox"
-        aria-expanded={suggestOpen && suggestions.length > 0}
-        aria-controls="search-suggest-list"
-        aria-activedescendant={
-          activeSuggestion >= 0 ? `search-suggest-${activeSuggestion}` : undefined
-        }
-      />
-      <button type="submit" className="search__submit" disabled={!input.trim()}>
-        Search
-      </button>
+        />
+        <button type="submit" className="search__submit" disabled={!input.trim()}>
+          <SearchButtonContent loading={loading && Boolean(input.trim())} />
+        </button>
+      </div>
       {!torMode && (
         <button
           type="button"
@@ -2174,13 +2191,14 @@ function ImagesView({
         <input
           id="images-query"
           type="search"
+          enterKeyHint="search"
           value={input}
           placeholder="Search images…"
           autoComplete="off"
           onChange={(event) => setInput(event.target.value)}
         />
         <button type="submit" className="btn" disabled={!input.trim() || loading}>
-          {loading ? 'Searching…' : 'Search'}
+          <SearchButtonContent loading={loading} />
         </button>
       </form>
 
