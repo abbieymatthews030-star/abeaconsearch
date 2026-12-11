@@ -115,8 +115,9 @@ already-running container when that value changes. To use Workers Builds instead
    command to `npm run build` and the deploy command to `npx wrangler deploy`.
    If the Worker does not exist yet, use **Create → Workers Builds** instead.
 3. Add any optional search keys (`BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`,
-   `OPENAI_API_KEY`, …) as Worker secrets; the Durable Object passes them into
-   the container.
+   `SEARXNG_URL`, `MOJEEK_API_KEY`, `OPENAI_API_KEY`, …) as Worker secrets; the
+   Durable Object passes them into the container. Domain and IP cards are on
+   unless the `BEACON_LOOKUPS_ENABLED` secret is `false`.
 4. Attach `abeaconsearch.com` as a custom domain once the zone is active.
 
 Local deploys work too when Docker is running: `npm run deploy:cloudflare`.

@@ -23,7 +23,7 @@ ENV NODE_ENV=production \
     BEACON_DATA_DIR=/tmp/beacon-data \
     BEACON_WEB_DIR=/app/web/dist \
     BEACON_TOR_ENABLED=true \
-    BEACON_LOOKUPS_ENABLED=false \
+    BEACON_LOOKUPS_ENABLED=true \
     BEACON_ANSWER_ALLOW_PRIVATE=false \
     BEACON_CRAWL_ALLOW_PRIVATE=false
 

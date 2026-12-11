@@ -20,7 +20,7 @@ const READY_INTERVAL_MS = 200;
  * container that is already running. The Durable Object compares it with the
  * value stored in its own storage and restarts the container when they differ.
  */
-const CONTAINER_REVISION = '2026-12-07.4';
+const CONTAINER_REVISION = '2026-12-11.1';
 
 /** Secrets and runtime settings copied from the Worker into the container. */
 const PASSTHROUGH = [
@@ -43,6 +43,8 @@ const PASSTHROUGH = [
   'MOT_API_KEY',
   'BEACON_IMAGE_SEARCH',
   'BEACON_IMAGE_SEARCH_TIMEOUT_MS',
+  'BEACON_LOOKUPS_ENABLED',
+  'MOJEEK_API_KEY',
 ];
 
 export class BeaconContainer extends DurableObject {
@@ -146,7 +148,7 @@ export class BeaconContainer extends DurableObject {
       BEACON_DATA_DIR: '/tmp/beacon-data',
       BEACON_WEB_DIR: '/app/web/dist',
       BEACON_TOR_ENABLED: 'true',
-      BEACON_LOOKUPS_ENABLED: 'false',
+      BEACON_LOOKUPS_ENABLED: 'true',
       BEACON_ANSWER_ALLOW_PRIVATE: 'false',
       BEACON_CRAWL_ALLOW_PRIVATE: 'false',
     };

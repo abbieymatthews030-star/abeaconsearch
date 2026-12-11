@@ -51,6 +51,11 @@ describe('wantsDeepWebSources', () => {
     expect(wantsDeepWebSources('what is my IP address?', 'network')).toBe(false);
   });
 
+  it('keeps domain ownership questions out of scholarly deep search', () => {
+    expect(wantsDeepWebSources('who owns example.com', 'question')).toBe(false);
+    expect(wantsDeepWebSources('who owns the arxiv CRISPR paper', 'question')).toBe(true);
+  });
+
   it('separates navigation, research, image, IP, plate, and person intent', () => {
     expect(detectIntent('github login')).toBe('navigation');
     expect(detectIntent('Open the TypeScript documentation homepage')).toBe('navigation');

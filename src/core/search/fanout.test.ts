@@ -188,4 +188,34 @@ describe('fanOutWebSearch', () => {
     expect(diagnostic?.status).toBe('disabled');
     expect(diagnostic?.detail).toMatch(/disabled/i);
   });
+
+  it('does not try further spellings after a 403 or a 429', async () => {
+    let forbiddenCalls = 0;
+    let limitedCalls = 0;
+    const started = performance.now();
+    const result = await fanOutWebSearch({
+      backends: [
+        backend('blocked', async () => {
+          forbiddenCalls += 1;
+          throw providerError('HTTP 403 for /search', 403);
+        }),
+        backend('limited', async () => {
+          limitedCalls += 1;
+          throw providerError('HTTP 429 for /search', 429, 1);
+        }),
+      ],
+      query: 'abbiey matthews',
+      intent: 'person',
+      limit: 5,
+      filter: 'strict',
+      budgetMs: 2_000,
+    });
+
+    expect(forbiddenCalls).toBe(1);
+    // One attempt plus the single in-provider retry, not one call per spelling.
+    expect(limitedCalls).toBeLessThanOrEqual(2);
+    expect(performance.now() - started).toBeLessThan(1_200);
+    expect(result.attempts.find((item) => item.id === 'blocked')?.status).toBe('failed');
+    expect(result.attempts.find((item) => item.id === 'limited')?.status).toBe('rate_limited');
+  });
 });

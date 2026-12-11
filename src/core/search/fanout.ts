@@ -215,6 +215,15 @@ async function runBackend(
         if (skippedForBudget) break;
       }
       errors.push(err instanceof Error ? err.message : String(err));
+      // A 403, a 429, or an open breaker will not succeed on the next spelling.
+      // Stop here so the token bucket does not spend the shared search budget.
+      if (
+        failure.kind === 'circuit_open' ||
+        failure.kind === 'forbidden' ||
+        failure.kind === 'rate_limited'
+      ) {
+        break;
+      }
     }
   }
 
