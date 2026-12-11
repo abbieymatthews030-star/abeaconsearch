@@ -529,7 +529,7 @@ describe('runUniversalSearch', () => {
     ).toBe(true);
   });
 
-  it('searches deep sources even when the fast tier has useful hits', async () => {
+  it('does not wait on scholarly sources for an everyday person lookup that already has hits', async () => {
     const engine = new SearchEngine();
     let deepCalls = 0;
     const result = await runUniversalSearch({
@@ -573,13 +573,79 @@ describe('runUniversalSearch', () => {
       ],
     });
 
-    expect(deepCalls).toBeGreaterThan(0);
+    expect(deepCalls).toBe(0);
     expect(result.results.length).toBeGreaterThan(0);
-    expect(
-      result.diagnostics.some(
-        (item) => item.id === 'openalex' && item.status === 'ok' && item.resultCount === 1,
-      ),
-    ).toBe(true);
+    expect(result.diagnostics.find((item) => item.id === 'openalex')?.status).toBe('skipped');
+  });
+
+  it('searches deep sources for a research question even when the fast tier has hits', async () => {
+    const engine = new SearchEngine();
+    let deepCalls = 0;
+    const result = await runUniversalSearch({
+      query: 'what is CRISPR?',
+      search: searchQuery('what is CRISPR?'),
+      engine,
+      config: { ...config, searchBudgetMs: 2_000 },
+      backends: [
+        backend('DuckDuckGo', async () => [
+          {
+            title: 'CRISPR',
+            url: 'https://example.com/crispr',
+            snippet: 'CRISPR is a gene editing system.',
+          },
+        ]),
+        backend(
+          'OpenAlex',
+          async () => {
+            deepCalls += 1;
+            return [
+              {
+                title: 'CRISPR paper',
+                url: 'https://openalex.org/crispr',
+                snippet: 'A CRISPR research paper.',
+              },
+            ];
+          },
+          'openalex',
+          'deep',
+        ),
+      ],
+    });
+
+    expect(deepCalls).toBeGreaterThan(0);
+    expect(result.results.some((hit) => hit.url === 'https://openalex.org/crispr')).toBe(true);
+  });
+
+  it('asks scholarly sources when the fast tier finds nothing', async () => {
+    const engine = new SearchEngine();
+    let deepCalls = 0;
+    const result = await runUniversalSearch({
+      query: 'abbiey matthews',
+      search: searchQuery('abbiey matthews'),
+      engine,
+      config: { ...config, searchBudgetMs: 2_000 },
+      backends: [
+        backend('DuckDuckGo', async () => [], 'fast-web'),
+        backend(
+          'OpenAlex',
+          async () => {
+            deepCalls += 1;
+            return [
+              {
+                title: 'Abbiey Matthews paper',
+                url: 'https://openalex.org/W1',
+                snippet: 'Abbiey Matthews paper.',
+              },
+            ];
+          },
+          'openalex',
+          'deep',
+        ),
+      ],
+    });
+
+    expect(deepCalls).toBeGreaterThan(0);
+    expect(result.results.some((hit) => hit.url === 'https://openalex.org/W1')).toBe(true);
   });
 
   it('retries a source after an unusable response and combines unique hits', async () => {

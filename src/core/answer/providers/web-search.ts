@@ -556,13 +556,19 @@ export function describeWebProviders(
       provider: keyless ? wikipedia : null,
       tier: 'fast',
     },
-    ...deep.map((provider) => ({
-      id: provider.name.toLowerCase().replace(/\s+/g, '_'),
-      label: provider.name,
-      missingEnv: keylessMissing,
-      provider: keyless ? provider : null,
-      tier: 'deep' as const,
-    })),
+    ...deep.map((provider) => {
+      const id = provider.name.toLowerCase().replace(/\s+/g, '_');
+      // These two answer 403 to Cloudflare's addresses. Keep them for explicit
+      // deep mode instead of letting them fail on every research query.
+      const datacenterBlocked = id === 'doaj' || id === 'library_of_congress';
+      return {
+        id,
+        label: provider.name,
+        missingEnv: keylessMissing,
+        provider: keyless ? provider : null,
+        tier: datacenterBlocked ? ('longtail' as const) : ('deep' as const),
+      };
+    }),
     ...longtail.map((provider) => ({
       id: provider.name.toLowerCase().replace(/\s+/g, '_'),
       label: provider.name,

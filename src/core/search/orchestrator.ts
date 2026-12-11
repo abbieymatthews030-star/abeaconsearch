@@ -15,7 +15,13 @@ import {
   normalizeLanguage,
   passesResultFilters,
 } from './filters.js';
-import { buildQueryRewrites, buildSearchActions, detectIntent, stripQuotes } from './intent.js';
+import {
+  buildQueryRewrites,
+  buildSearchActions,
+  detectIntent,
+  stripQuotes,
+  wantsDeepWebSources,
+} from './intent.js';
 import { canonicalUrl, domainOf, scoreMatch, significantTokens, titleKey } from './relevance.js';
 import { diversifyByDomain, rerankHits } from './rerank.js';
 import type { SourceType } from './source-type.js';
@@ -227,9 +233,38 @@ function synthesisFor(query: string, results: Ranked[]): SynthesisState {
     : 'insufficient';
 }
 
+const SCHOLARLY_SKIP =
+  'scholarly sources run for research questions, deep mode, or when the fast tier is empty';
+const LONGTAIL_SKIP = 'enable deep search mode to query long-tail sources';
+/** Don't start a second wave when the shared budget is already gone. */
+const MIN_FOLLOW_UP_BUDGET_MS = 500;
+
+function idleBackend(backend: WebBackend, skipDetail: string): SearchDiagnostic {
+  if (!backend.provider) {
+    return {
+      id: backend.id,
+      label: backend.label,
+      status: 'not_configured',
+      detail: `not configured — set ${backend.missingEnv.join(' or ')}`,
+      missingEnv: backend.missingEnv,
+      resultCount: 0,
+    };
+  }
+  return {
+    id: backend.id,
+    label: backend.label,
+    status: 'skipped',
+    detail: skipDetail,
+    missingEnv: [],
+    resultCount: 0,
+  };
+}
+
 /**
- * Keep the existing fast/deep provider behavior, adding long-tail providers
- * only when deep mode is explicitly selected.
+ * Fast providers run on every live query. Scholarly providers run in parallel
+ * for research-shaped queries and deep mode. Everyday queries that already
+ * have fast hits do not wait on them. An empty fast tier gets one follow-up
+ * with whatever budget is left. Long-tail providers run only in deep mode.
  */
 async function runTieredWebSearch(options: {
   backends: WebBackend[];
@@ -249,43 +284,50 @@ async function runTieredWebSearch(options: {
   const deep = options.backends.filter((backend) => backendTier(backend) === 'deep');
   const longtail = options.backends.filter((backend) => backendTier(backend) === 'longtail');
   const deepMode = options.mode === 'deep';
-  const firstWave = deepMode ? [...fast, ...deep, ...longtail] : [...fast, ...deep];
-  const deferredLongtail = deepMode
-    ? []
-    : longtail.map((backend) =>
-        backend.provider
-          ? {
-              id: backend.id,
-              label: backend.label,
-              status: 'skipped' as const,
-              detail: 'enable deep search mode to query long-tail sources',
-              missingEnv: [] as string[],
-              resultCount: 0,
-            }
-          : {
-              id: backend.id,
-              label: backend.label,
-              status: 'not_configured' as const,
-              detail: `not configured — set ${backend.missingEnv.join(' or ')}`,
-              missingEnv: backend.missingEnv,
-              resultCount: 0,
-            },
-      );
-
-  const primary = await fanOutWebSearch({
-    backends: firstWave,
+  const researchDeep = deepMode || wantsDeepWebSources(options.query, options.intent);
+  const fanOptions = {
     query: options.query,
     investigation: options.investigation,
     intent: options.intent,
     limit: options.limit,
     signal: options.signal,
-    filter: 'strict',
+    filter: 'strict' as const,
+  };
+
+  const started = performance.now();
+  const primary = await fanOutWebSearch({
+    ...fanOptions,
+    backends: researchDeep
+      ? [...fast, ...deep, ...(deepMode ? longtail : [])]
+      : fast,
     budgetMs: options.budgetMs,
   });
 
-  return mergeFanResults(primary, {
+  const remaining = Math.max(0, options.budgetMs - (performance.now() - started));
+  const followUp =
+    !researchDeep && deep.length > 0 && primary.results.length === 0 && remaining >= MIN_FOLLOW_UP_BUDGET_MS
+      ? await fanOutWebSearch({
+          ...fanOptions,
+          backends: deep,
+          budgetMs: remaining,
+        })
+      : null;
+
+  const deferred = [
+    ...(followUp || researchDeep
+      ? []
+      : deep.map((backend) =>
+          idleBackend(
+            backend,
+            primary.results.length === 0 ? 'search budget exhausted' : SCHOLARLY_SKIP,
+          ),
+        )),
+    ...(deepMode ? [] : longtail.map((backend) => idleBackend(backend, LONGTAIL_SKIP))),
+  ];
+
+  return mergeFanResults(primary, followUp ?? { results: [], attempts: [], queriesTried: [] }, {
     results: [],
-    attempts: deferredLongtail,
+    attempts: deferred,
     queriesTried: [],
   });
 }

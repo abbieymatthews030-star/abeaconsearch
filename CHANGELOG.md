@@ -85,6 +85,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Production search no longer waits on dead scholarly sources.** Everyday
+  queries return as soon as the fast tier has hits. Scholarly sources run for
+  research-shaped queries, deep mode, or when the fast tier is empty. DOAJ and
+  the Library of Congress, which answer 403 from Cloudflare, run only in deep
+  mode. A provider that is blocked, rate-limited, or already circuit-open is
+  not asked again for every spelling. The Cloudflare container enables DNS and
+  RDAP lookups (`BEACON_LOOKUPS_ENABLED=true`); a Worker value of the same name,
+  and `MOJEEK_API_KEY`, are copied into the container. `CONTAINER_REVISION` is
+  `2026-12-11.1` so the running container restarts.
 - **Tor visibility and fallback results:** Tor chrome stays readable on the
   purple field, content uses white panels, onion URL lines are links, and a
   bounded curated directory remains visible when live SOCKS search fails.

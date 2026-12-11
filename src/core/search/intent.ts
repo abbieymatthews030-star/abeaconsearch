@@ -113,6 +113,8 @@ export function wantsDeepWebSources(query: string, intent: SearchIntent): boolea
   ) {
     return false;
   }
+  // Ownership questions are DNS/RDAP lookups. Scholarly APIs do not answer them.
+  if (/\b(who owns|whois|rdap)\b/i.test(query) && !SCHOLARLY_RE.test(query)) return false;
   return SCHOLARLY_RE.test(query) || intent === 'question' || intent === 'factual';
 }
 

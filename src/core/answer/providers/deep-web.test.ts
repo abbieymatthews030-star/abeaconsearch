@@ -48,6 +48,8 @@ describe('deep keyless providers', () => {
     expect(createDeepKeylessProviders({ timeoutMs: 1000 })).toHaveLength(11);
     expect(specs.find((s) => s.id === 'duckduckgo')?.tier).toBe('fast');
     expect(specs.find((s) => s.id === 'openalex')?.tier).toBe('deep');
+    expect(specs.find((s) => s.id === 'doaj')?.tier).toBe('longtail');
+    expect(specs.find((s) => s.id === 'library_of_congress')?.tier).toBe('longtail');
     expect(specs.find((s) => s.id === 'hacker_news')?.tier).toBe('longtail');
   });
 
