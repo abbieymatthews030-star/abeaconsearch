@@ -97,9 +97,14 @@ source files from your website server.
 ### Deploy on Cloudflare Containers
 
 Beacon runs unchanged in a Cloudflare Container. `cf/worker.js` starts the
-container behind a Durable Object, waits for `/api/health`, and proxies every
-request to Fastify. The image is built from `Dockerfile.cloudflare`; the search
-index is ephemeral under `/tmp`, exactly like the Vercel container deployment.
+container behind a Durable Object, waits for `/api/health`, and proxies API
+traffic to Fastify. Public pages and static files are cached at the edge
+(`/assets/*` for a year, other files for an hour, HTML routes for a minute),
+so a repeat visit does not wake the container. Search, answer, and plate
+calls are limited to 60 a minute per address before the container starts.
+`wrangler.jsonc` attaches `abeaconsearch.com` and `www.abeaconsearch.com`.
+The image is built from `Dockerfile.cloudflare`; the search index is
+ephemeral under `/tmp`.
 
 Cloudflare Containers require the Workers Paid plan ($5/month). Deploys run
 from GitHub Actions (`.github/workflows/deploy-cloudflare.yml`) using the
@@ -118,7 +123,8 @@ already-running container when that value changes. To use Workers Builds instead
    `SEARXNG_URL`, `MOJEEK_API_KEY`, `OPENAI_API_KEY`, …) as Worker secrets; the
    Durable Object passes them into the container. Domain and IP cards are on
    unless the `BEACON_LOOKUPS_ENABLED` secret is `false`.
-4. Attach `abeaconsearch.com` as a custom domain once the zone is active.
+4. The Worker config attaches `abeaconsearch.com` and `www.abeaconsearch.com`
+   on deploy. The zone has to be on the same Cloudflare account as the Worker.
 
 Local deploys work too when Docker is running: `npm run deploy:cloudflare`.
 

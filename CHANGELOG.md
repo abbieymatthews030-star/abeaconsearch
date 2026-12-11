@@ -8,6 +8,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Cloudflare edge cache and search shield.** The Worker stores public HTML
+  for a minute and hashed assets for a year in the Cloudflare cache, and
+  refuses more than 60 search, answer, or plate calls a minute from one
+  address before the container starts. `abeaconsearch.com` and `www` are
+  custom domains in `wrangler.jsonc`.
 - **Worldwide plate checker:** choose a country in the UI, API, CLI, MCP tools,
   or search box (`plate FR AB-123-CD`). Offline format and encoded age/region
   checks cover the listed jurisdictions; live DVLA/DVSA lookups remain GB-only.
