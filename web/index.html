@@ -35,6 +35,13 @@
     />
     <meta name="twitter:image" content="/og.svg" />
     <script src="/theme-init.js"></script>
+    <style>
+      .beacon-boot { min-height: 100dvh; display: grid; place-items: center; background: #f7f6f2; color: #191919; }
+      .beacon-boot__spinner { width: 26px; height: 26px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: beacon-boot-spin .8s linear infinite; }
+      @keyframes beacon-boot-spin { to { transform: rotate(360deg); } }
+      @media (prefers-color-scheme: dark) { .beacon-boot { background: #0c0c0d; color: #f7f6f2; } }
+      @media (prefers-reduced-motion: reduce) { .beacon-boot__spinner { animation-duration: 2s; } }
+    </style>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="sitemap" href="/sitemap.xml" type="application/xml" />
@@ -88,7 +95,7 @@
     </script>
   </head>
   <body>
-    <div id="root"><main><h1>Beacon Search</h1><p>Beacon Search is an open-source full-text search engine that searches multiple sources and provides web results and AI-powered answers with citations. Search without creating an account.</p><p>Explore the <a href="https://github.com/abbieymatthews030-star/abeaconsearch">source code and documentation</a>.</p></main></div>
+    <div id="root"><div class="beacon-boot" role="status" aria-label="Loading Beacon Search"><span class="beacon-boot__spinner" aria-hidden="true"></span></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
