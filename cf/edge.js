@@ -3,7 +3,7 @@
  * tests can run them under Node.
  */
 
-const HTML_PATHS = new Set([
+export const HTML_PATHS = new Set([
   '/',
   '/search',
   '/history',
@@ -12,6 +12,10 @@ const HTML_PATHS = new Set([
   '/privacy',
   '/settings',
 ]);
+
+export function htmlCacheUrls(origin = 'https://abeaconsearch.com') {
+  return [...HTML_PATHS].map((path) => `${origin}${path}`);
+}
 
 const STATIC_FILE = /\.(?:js|mjs|css|svg|png|webp|avif|ico|gif|jpg|jpeg|woff2?|txt|xml|webmanifest|map)$/i;
 

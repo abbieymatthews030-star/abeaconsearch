@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   allowRequest,
   cacheControlFor,
+  htmlCacheUrls,
   isExpensiveApi,
   normalizePath,
   pruneBuckets,
@@ -11,6 +12,18 @@ describe('cloudflare edge rules', () => {
   it('normalizes trailing slashes', () => {
     expect(normalizePath('/about/')).toBe('/about');
     expect(normalizePath('/')).toBe('/');
+  });
+
+  it('purges each cached html route', () => {
+    expect(htmlCacheUrls()).toEqual([
+      'https://abeaconsearch.com/',
+      'https://abeaconsearch.com/search',
+      'https://abeaconsearch.com/history',
+      'https://abeaconsearch.com/images',
+      'https://abeaconsearch.com/about',
+      'https://abeaconsearch.com/privacy',
+      'https://abeaconsearch.com/settings',
+    ]);
   });
 
   it('caches hashed assets for a year and html pages for a minute', () => {

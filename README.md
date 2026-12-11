@@ -100,7 +100,8 @@ Beacon runs unchanged in a Cloudflare Container. `cf/worker.js` starts the
 container behind a Durable Object, waits for `/api/health`, and proxies API
 traffic to Fastify. Public pages and static files are cached at the edge
 (`/assets/*` for a year, other files for an hour, HTML routes for a minute),
-so a repeat visit does not wake the container. Search, answer, and plate
+so a repeat visit does not wake the container. Deploy sets the zone to honor
+those lifetimes instead of Cloudflare's four-hour browser default. Search, answer, and plate
 calls are limited to 60 a minute per address before the container starts.
 `wrangler.jsonc` attaches `abeaconsearch.com` and `www.abeaconsearch.com`.
 The image is built from `Dockerfile.cloudflare`; the search index is

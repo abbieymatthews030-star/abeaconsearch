@@ -204,6 +204,12 @@ export class BeaconContainer extends DurableObject {
   }
 }
 
+function applyCacheHeaders(response, cacheControl, edge) {
+  response.headers.set('cache-control', cacheControl);
+  response.headers.set('cloudflare-cdn-cache-control', cacheControl);
+  response.headers.set('x-beacon-edge', edge);
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -213,7 +219,8 @@ export default {
       return Response.redirect(url.toString(), 308);
     }
 
-    const cacheControl = request.method === 'GET' ? cacheControlFor(url.pathname) : null;
+    const cacheable = request.method === 'GET' || request.method === 'HEAD';
+    const cacheControl = cacheable ? cacheControlFor(url.pathname) : null;
     const cacheKey =
       cacheControl && !request.headers.has('authorization')
         ? new Request(url.toString(), { method: 'GET' })
@@ -221,20 +228,19 @@ export default {
     if (cacheKey) {
       const hit = await caches.default.match(cacheKey);
       if (hit) {
-        const cached = new Response(hit.body, hit);
-        cached.headers.set('x-beacon-edge', 'hit');
+        const cached = request.method === 'HEAD' ? new Response(null, hit) : new Response(hit.body, hit);
+        applyCacheHeaders(cached, cacheControl, 'hit');
         return cached;
       }
     }
 
     const response = await env.BEACON_CONTAINER.getByName('primary').fetch(request);
-    if (!cacheKey || !response.ok || response.headers.has('set-cookie')) {
+    if (!cacheKey || request.method !== 'GET' || !response.ok || response.headers.has('set-cookie')) {
       return response;
     }
 
     const stored = new Response(response.body, response);
-    stored.headers.set('cache-control', cacheControl);
-    stored.headers.set('x-beacon-edge', 'miss');
+    applyCacheHeaders(stored, cacheControl, 'miss');
     ctx.waitUntil(caches.default.put(cacheKey, stored.clone()));
     return stored;
   },

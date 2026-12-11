@@ -11,8 +11,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Cloudflare edge cache and search shield.** The Worker stores public HTML
   for a minute and hashed assets for a year in the Cloudflare cache, and
   refuses more than 60 search, answer, or plate calls a minute from one
-  address before the container starts. `abeaconsearch.com` and `www` are
-  custom domains in `wrangler.jsonc`.
+  address before the container starts. `HEAD` reuses that cache. Deploy sets
+  the zone browser cache to respect those lifetimes and purges the HTML urls,
+  so Cloudflare's four-hour default does not replace the one-minute pages.
+  `abeaconsearch.com` and `www` are custom domains in `wrangler.jsonc`.
 - **Worldwide plate checker:** choose a country in the UI, API, CLI, MCP tools,
   or search box (`plate FR AB-123-CD`). Offline format and encoded age/region
   checks cover the listed jurisdictions; live DVLA/DVSA lookups remain GB-only.
