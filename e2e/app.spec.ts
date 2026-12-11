@@ -173,6 +173,67 @@ test('the Images tab renders proxied thumbnails and credits the source', async (
   await expect(item).toContainText('Wikimedia Commons · CC BY-SA 4.0');
 });
 
+test('the search button fits beside the input at narrow and wide sizes', async ({ page }) => {
+  await page.route('**/api/query?*', (route) => fulfillJson(route, envelope('beacon')));
+
+  const form = page.getByRole('search');
+  const input = form.getByRole('combobox', { name: 'Search query' });
+  const search = form.getByRole('button', { name: 'Search', exact: true });
+  const deep = form.getByRole('button', { name: 'Deep', exact: true });
+
+  for (const path of ['/', '/?q=beacon']) {
+    await page.goto(path);
+    for (const width of [280, 320, 375, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(search).toBeInViewport({ ratio: 1 });
+      const inputBox = (await input.boundingBox())!;
+      const searchBox = (await search.boundingBox())!;
+      const deepBox = (await deep.boundingBox())!;
+
+      expect(searchBox.x).toBeGreaterThanOrEqual(inputBox.x + inputBox.width - 1);
+      expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(width);
+      expect(searchBox.height).toBeGreaterThanOrEqual(44);
+      expect(
+        deepBox.x >= searchBox.x + searchBox.width - 1 ||
+          deepBox.y >= searchBox.y + searchBox.height - 1,
+      ).toBe(true);
+    }
+  }
+});
+
+test('pressing Enter shows a spinner until a failed search finishes', async ({ page }) => {
+  let finishSearch!: () => void;
+  const pendingSearch = new Promise<void>((resolve) => {
+    finishSearch = resolve;
+  });
+  await page.route('**/api/query?*', (route) => fulfillJson(route, envelope('beacon')));
+  await page.goto('/?q=beacon');
+  await expect(page.getByText('BEACON RESULT', { exact: true })).toBeVisible();
+
+  await page.route('**/api/query?*', async (route) => {
+    await pendingSearch;
+    await route.fulfill({ status: 500, json: { error: 'Search failed' } });
+  });
+  const form = page.getByRole('search');
+  const input = form.getByRole('combobox', { name: 'Search query' });
+  const spinner = form.locator('.search-button__spinner');
+
+  try {
+    await expect(spinner).toHaveCount(0);
+    await input.press('Enter');
+    await expect(spinner).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Search results' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    );
+  } finally {
+    finishSearch();
+  }
+
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(spinner).toHaveCount(0);
+});
+
 test('a slow earlier search never overwrites a newer one', async ({ page }) => {
   await page.route('**/api/query*', async (route) => {
     const q = new URL(route.request().url()).searchParams.get('q') ?? '';
@@ -197,10 +258,13 @@ test('a slow earlier search never overwrites a newer one', async ({ page }) => {
 
   await page.goto('/');
   await submitSearch(page, 'alpha');
+  const spinner = page.getByRole('search').locator('.search-button__spinner');
+  await expect(spinner).toBeVisible();
   await expect(page.locator('.search__status')).toBeVisible();
   await submitSearch(page, 'beta');
 
   await expect(page.getByText('BETA RESULT')).toBeVisible();
+  await expect(spinner).toHaveCount(0);
   await page.waitForTimeout(1800);
   await expect(page.getByText('ALPHA RESULT')).toHaveCount(0);
 });

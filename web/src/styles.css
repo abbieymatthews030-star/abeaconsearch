@@ -684,6 +684,7 @@ button {
 .form textarea:focus-visible,
 .plate__input:focus-visible,
 .btn:focus-visible,
+.search__submit:focus-visible,
 .pager button:focus-visible,
 .tabs__btn:focus-visible,
 .health__action:focus-visible,
@@ -752,18 +753,60 @@ button {
 .search__box {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 0.5rem;
 }
 
-.search__box input {
-  padding-right: 6rem;
+.search__field {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: stretch;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.search__field input {
+  flex: 1 1 0;
+  min-width: 0;
   font-size: 1rem;
   letter-spacing: 0.02em;
 }
 
+.search__submit,
+.images__form .btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.search-button__label,
+.search-button__spinner {
+  grid-area: 1 / 1;
+}
+
+.search-button__label[data-loading='true'] {
+  opacity: 0;
+}
+
+.search-button__spinner {
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: search-spin 0.7s linear infinite;
+}
+
+@keyframes search-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
 .search__submit {
-  position: absolute;
-  right: 0.35rem;
   border: 1px solid var(--fg);
   background: var(--fg);
   color: var(--bg);
@@ -1060,8 +1103,8 @@ button {
 }
 
 .search__box .search__deep {
-  flex: 0 0 auto;
-  align-self: center;
+  flex: none;
+  white-space: nowrap;
 }
 
 .result__score {
@@ -1184,7 +1227,7 @@ button {
 }
 
 .search__box--hero input {
-  padding: 0.95rem 6.2rem 0.95rem 1rem;
+  padding: 0.95rem 1rem;
   border-style: solid;
   border-color: var(--hair);
   background: var(--panel);
@@ -1199,7 +1242,6 @@ button {
 }
 
 .search__box--hero .search__submit {
-  right: 0.45rem;
   padding: 0.55rem 0.95rem;
 }
 
@@ -2880,7 +2922,8 @@ button {
 }
 
 .images__form input {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   width: 100%;
   background: transparent;
   color: var(--fg);
@@ -2900,10 +2943,6 @@ button {
   outline: none;
   border-style: solid;
   border-color: var(--fg);
-}
-
-.images__form .btn {
-  flex: none;
 }
 
 .images__hint,
