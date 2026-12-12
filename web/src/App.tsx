@@ -15,7 +15,6 @@ import {
   type HealthResponse,
   type ImageSearchResponse,
   type IpPrimary,
-  type InvestigationOptions,
   type NetworkPrimary,
   type PlateCheck,
   type PlateCountryInfo,
@@ -132,16 +131,6 @@ const KIND_LABEL: Record<string, string> = {
   general: 'search',
 };
 
-const SOURCE_STATUS_LABEL: Record<string, string> = {
-  ok: 'answered',
-  partial: 'partial',
-  rate_limited: 'rate-limited',
-  failed: 'failed',
-  error: 'failed',
-  disabled: 'cooling down',
-  skipped: 'skipped',
-  not_configured: 'off',
-};
 
 /** ASCII-style radial dot burst — the "beacon". Pure SVG, inherits color. */
 function Beacon({ size = 200 }: { size?: number }): JSX.Element {
@@ -840,7 +829,6 @@ function SearchView({
   const prefix = clientSettings.values.prefix !== false;
   const webModeRaw = String(clientSettings.values.webMode ?? 'auto');
   const webMode = webModeRaw === 'off' || webModeRaw === 'force' ? webModeRaw : 'auto';
-  const deepMode = clientSettings.values.deepMode === true;
   const directAnswers = health?.answer.autoAnswer ?? true;
   const citationsVisible = clientSettings.values.citationsVisible !== false;
   const region = clientSettings.values.region;
@@ -859,11 +847,6 @@ function SearchView({
     recency?: 'day' | 'week' | 'month' | 'year';
   }>({});
   const [page, setPage] = useState(0);
-  const [investigation, setInvestigation] = useState<InvestigationOptions>({
-    preferPrimarySources: false,
-    seekCounterEvidence: false,
-    searchArchives: false,
-  });
   const [result, setResult] = useState<UniversalQueryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -966,6 +949,7 @@ function SearchView({
       !answersEnabled ||
       !directAnswers ||
       !answerQuery ||
+      !/^(?:who|what|when|where|why|how|is|are|can|does|explain|compare|define)\b|\?$/i.test(answerQuery) ||
       !searchReady ||
       (result?.query === answerQuery && result.kind === 'network')
     )
@@ -988,7 +972,6 @@ function SearchView({
     prefix,
     torMode,
     webMode,
-    deepMode,
   ]);
 
   useEffect(() => {
@@ -1028,8 +1011,6 @@ function SearchView({
           prefix,
           web: webParam,
           tor: torMode || undefined,
-          investigation: Object.values(investigation).some(Boolean) ? investigation : undefined,
-          mode: deepMode ? 'deep' : undefined,
           sourceType: activeSourceType,
           ...resultFilters,
         },
@@ -1059,11 +1040,9 @@ function SearchView({
     fuzzy,
     allowPartialMatch,
     prefix,
-    investigation,
     activeSourceType,
     resultFilters,
     webMode,
-    deepMode,
     torMode,
     retryNonce,
   ]);
@@ -1138,13 +1117,6 @@ function SearchView({
     [currentResult?.sourceTypeFacets],
   );
 
-  const failedProviders = useMemo(
-    () =>
-      (currentResult?.diagnostics ?? []).filter((item) =>
-        ['error', 'failed', 'rate_limited'].includes(item.status),
-      ),
-    [currentResult?.diagnostics],
-  );
   // Always show the answer card when we have prose — including knowledge
   // fallbacks (confidence "none") and the narrow deny-list response.
   const answerHasProse = Boolean(
@@ -1237,18 +1209,6 @@ function SearchView({
           <SearchButtonContent loading={loading && Boolean(input.trim())} />
         </button>
       </div>
-      {!torMode && (
-        <button
-          type="button"
-          className={deepMode ? 'chip chip--active search__deep' : 'chip search__deep'}
-          aria-pressed={deepMode}
-          disabled={webMode === 'off'}
-          title="Also search Wayback, Common Crawl, Hacker News, Reddit, and Marginalia"
-          onClick={() => clientSettings.setValue('deepMode', !deepMode)}
-        >
-          {deepMode ? 'Deep on' : 'Deep'}
-        </button>
-      )}
       {suggestOpen && input.trim().length >= 2 && suggestions.length > 0 && (
         <ul className="suggest" role="listbox" id="search-suggest-list">
           {suggestions.map((suggestion: SearchSuggestion, i) => (
@@ -1275,72 +1235,6 @@ function SearchView({
     </form>
   );
 
-  const investigationControls = (
-    <details className="investigation">
-      <summary>Investigation mode</summary>
-      <p className="investigation__note">
-        {torMode
-          ? 'Investigation focus is not available during Tor search.'
-          : webMode === 'off'
-            ? 'Turn on live web search to use these investigation options.'
-            : 'Focus live searches on specific evidence types. These search strategies do not verify a source’s authenticity.'}
-      </p>
-      <div className="investigation__options">
-        <label className="investigation__option">
-          <input
-            type="checkbox"
-            disabled={torMode || webMode === 'off'}
-            checked={investigation.preferPrimarySources ?? false}
-            onChange={(event) =>
-              setInvestigation((current) => ({
-                ...current,
-                preferPrimarySources: event.target.checked,
-              }))
-            }
-          />
-          <span>
-            <strong>Prefer primary-source evidence</strong>
-            <small>Search for original records and documents.</small>
-          </span>
-        </label>
-        <label className="investigation__option">
-          <input
-            type="checkbox"
-            disabled={torMode || webMode === 'off'}
-            checked={investigation.seekCounterEvidence ?? false}
-            onChange={(event) =>
-              setInvestigation((current) => ({
-                ...current,
-                seekCounterEvidence: event.target.checked,
-              }))
-            }
-          />
-          <span>
-            <strong>Seek contradictory evidence</strong>
-            <small>Search for criticism, counterarguments, and competing explanations.</small>
-          </span>
-        </label>
-        <label className="investigation__option">
-          <input
-            type="checkbox"
-            disabled={torMode || webMode === 'off'}
-            checked={investigation.searchArchives ?? false}
-            onChange={(event) =>
-              setInvestigation((current) => ({
-                ...current,
-                searchArchives: event.target.checked,
-              }))
-            }
-          />
-          <span>
-            <strong>Search historical and archived material</strong>
-            <small>Include queries targeting archives and historical records.</small>
-          </span>
-        </label>
-      </div>
-    </details>
-  );
-
   if (showReady) {
     return (
       <section className="search search--home" data-search-intent={result?.intent}>
@@ -1350,7 +1244,6 @@ function SearchView({
           </div>
           <h1 className="hero__brand">{siteName}</h1>
           {searchForm}
-          {investigationControls}
           <p className="hero__hint">
             {torMode ? 'Tor mode on · directory links remain visible if SOCKS is offline' : 'No account required'}
           </p>
@@ -1366,7 +1259,6 @@ function SearchView({
       data-search-synthesis={currentResult?.synthesis}
     >
       {searchForm}
-      {investigationControls}
 
       {error && (
         <p className="notice notice--error">
@@ -1396,64 +1288,9 @@ function SearchView({
           {(currentResult.total > 0 || (!answerRequested && !answerLoading)) && (
             <div className="search__meta" aria-live="polite">
               <strong>{formatCount(currentResult.total, region)}</strong> results ·{' '}
-              {currentResult.tookMs} ms · {currentResult.outcome}
+              {currentResult.tookMs} ms
             </div>
           )}
-          <details className="search__details">
-            <summary>Search details</summary>
-            <p>Mode: {currentResult.mode}</p>
-            <p>
-              Sources tried:{' '}
-              {currentResult.attempted.length > 0 ? currentResult.attempted.join(', ') : 'none'}
-            </p>
-            {currentResult.queriesTried.length > 0 && (
-              <p>Queries tried: {currentResult.queriesTried.join(' · ')}</p>
-            )}
-            <div className="source-status" aria-label="Source status">
-              {currentResult.diagnostics.map((item) => (
-                <span
-                  key={item.id}
-                  className={`source-status__chip source-status__chip--${item.status}`}
-                  title={item.detail}
-                >
-                  {item.label}
-                  <em>{SOURCE_STATUS_LABEL[item.status] ?? item.status}</em>
-                </span>
-              ))}
-            </div>
-            <ul>
-              {currentResult.diagnostics.map((item) => (
-                <li key={item.id}>
-                  {item.label}: {item.status} — {item.detail}
-                  {item.tookMs !== undefined ? ` (${item.tookMs} ms)` : ''}
-                  {item.resultCount !== undefined ? ` · ${item.resultCount} results` : ''}
-                  {item.missingEnv.length > 0 ? ` · enable with ${item.missingEnv.join(', ')}` : ''}
-                </li>
-              ))}
-            </ul>
-            {currentResult.actions.some(
-              (action) => action.query && action.query !== currentResult.query,
-            ) && (
-              <div className="search__refinements">
-                <span>Try:</span>
-                {currentResult.actions
-                  .filter((action) => action.query && action.query !== currentResult.query)
-                  .map((action) => {
-                    const actionQuery = action.query;
-                    if (!actionQuery) return null;
-                    return (
-                      <button
-                        type="button"
-                        key={action.id}
-                        onClick={() => pickSuggestion(actionQuery)}
-                      >
-                        {action.label}
-                      </button>
-                    );
-                  })}
-              </div>
-            )}
-          </details>
         </>
       )}
 
@@ -1461,7 +1298,7 @@ function SearchView({
         <p className="search__status" role="status">
           {torMode
             ? 'Searching onion sources over Tor…'
-            : 'Searching the web and preparing a sourced answer…'}
+            : 'Searching the web…'}
         </p>
       )}
 
@@ -1688,9 +1525,7 @@ function SearchView({
               : currentResult?.outcome === 'unconfigured'
                 ? 'No search sources are connected.'
                 : currentResult?.outcome === 'error'
-                  ? failedProviders.length > 0
-                    ? `Search failed: ${failedProviders.map((item) => item.label).join(', ')}.`
-                    : 'Search could not be completed.'
+                  ? 'Search could not be completed.'
                   : currentResult?.outcome === 'partial'
                     ? 'Some sources could not be reached; results may be incomplete.'
                     : 'No results found.'}
@@ -1735,7 +1570,6 @@ function SearchView({
         answerQuery &&
         searchReady &&
         currentResult?.kind !== 'network' &&
-        !directAnswers &&
         !answerRequested && (
         <button
           type="button"
