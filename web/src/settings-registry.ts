@@ -156,21 +156,6 @@ export const CLIENT_SETTINGS: SettingDefinition[] = [
     defaultValue: true,
   },
   {
-    id: 'searchMode',
-    section: 'search',
-    label: 'Search mode',
-    description:
-      'Precise requires every word to match exactly. Broad matches on any word. Balanced (default) requires every word, but falls back to a partial match rather than showing nothing.',
-    type: 'select',
-    scope: 'client',
-    defaultValue: 'balanced',
-    options: [
-      { value: 'precise', label: 'Precise' },
-      { value: 'balanced', label: 'Balanced' },
-      { value: 'broad', label: 'Broad' },
-    ],
-  },
-  {
     id: 'freshness',
     section: 'search',
     label: 'Prioritise newest results',
@@ -222,16 +207,6 @@ export const CLIENT_SETTINGS: SettingDefinition[] = [
       { value: 'off', label: 'Off' },
       { value: 'force', label: 'Force' },
     ],
-  },
-  {
-    id: 'deepMode',
-    section: 'search',
-    label: 'Deep search mode',
-    description:
-      'Also query long-tail sources: Wayback Machine, Common Crawl, Hacker News, Reddit, and Marginalia. Slower, but surfaces forums, archives, and small independent sites.',
-    type: 'toggle',
-    scope: 'client',
-    defaultValue: false,
   },
   {
     id: 'citationsVisible',
