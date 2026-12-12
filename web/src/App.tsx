@@ -823,7 +823,6 @@ function SearchView({
   const openInNewTab = clientSettings.values.openInNewTab !== false;
   const showSnippets = clientSettings.values.showSnippets !== false;
   const showSuggestions = clientSettings.values.showSuggestions !== false;
-  const searchMode = String(clientSettings.values.searchMode ?? 'balanced');
   const fuzzy = clientSettings.values.fuzzy !== false;
   const allowPartialMatch = clientSettings.values.allowPartialMatch !== false;
   const prefix = clientSettings.values.prefix !== false;
@@ -966,7 +965,6 @@ function SearchView({
     activeSourceType,
     resultFilters,
     sort,
-    searchMode,
     fuzzy,
     allowPartialMatch,
     prefix,
@@ -1005,8 +1003,7 @@ function SearchView({
           limit: resultsPerPage,
           offset: page * resultsPerPage,
           sort,
-          combineWith: searchMode === 'precise' ? 'AND' : searchMode === 'broad' ? 'OR' : undefined,
-          allowPartialMatch: searchMode === 'precise' ? false : allowPartialMatch,
+          allowPartialMatch,
           fuzzy,
           prefix,
           web: webParam,
@@ -1036,7 +1033,6 @@ function SearchView({
     page,
     sort,
     resultsPerPage,
-    searchMode,
     fuzzy,
     allowPartialMatch,
     prefix,
