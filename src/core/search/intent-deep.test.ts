@@ -5,6 +5,7 @@ import {
   quotedPhrases,
   spellingVariant,
   wantsDeepWebSources,
+  wantsLongtailSources,
 } from './intent.js';
 
 describe('detectIntent for research questions', () => {
@@ -99,5 +100,16 @@ describe('wantsDeepWebSources', () => {
 
   it('includes deep sources for a person query that names a paper or DOI', () => {
     expect(wantsDeepWebSources('Ada Lovelace arxiv paper', 'person')).toBe(true);
+  });
+});
+
+describe('automatic retrieval strategy', () => {
+  it('treats technical keywords as topics rather than names', () => {
+    expect(detectIntent('ai hackbot')).toBe('general');
+    expect(queryVariants('ai hackbot', 'general')[0]).toBe('ai hackbot');
+    expect(wantsLongtailSources('ai hackbot', 'general')).toBe(true);
+  });
+  it('keeps ordinary navigation on the fast tier', () => {
+    expect(wantsLongtailSources('github login', 'navigation')).toBe(false);
   });
 });

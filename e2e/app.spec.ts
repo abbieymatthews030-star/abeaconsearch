@@ -179,7 +179,6 @@ test('the search button fits beside the input at narrow and wide sizes', async (
   const form = page.getByRole('search');
   const input = form.getByRole('combobox', { name: 'Search query' });
   const search = form.getByRole('button', { name: 'Search', exact: true });
-  const deep = form.getByRole('button', { name: 'Deep', exact: true });
 
   for (const path of ['/', '/?q=beacon']) {
     await page.goto(path);
@@ -188,15 +187,10 @@ test('the search button fits beside the input at narrow and wide sizes', async (
       await expect(search).toBeInViewport({ ratio: 1 });
       const inputBox = (await input.boundingBox())!;
       const searchBox = (await search.boundingBox())!;
-      const deepBox = (await deep.boundingBox())!;
 
       expect(searchBox.x).toBeGreaterThanOrEqual(inputBox.x + inputBox.width - 1);
       expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(width);
       expect(searchBox.height).toBeGreaterThanOrEqual(44);
-      expect(
-        deepBox.x >= searchBox.x + searchBox.width - 1 ||
-          deepBox.y >= searchBox.y + searchBox.height - 1,
-      ).toBe(true);
     }
   }
 });

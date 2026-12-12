@@ -21,6 +21,7 @@ import {
   detectIntent,
   stripQuotes,
   wantsDeepWebSources,
+  wantsLongtailSources,
 } from './intent.js';
 import { canonicalUrl, domainOf, scoreMatch, significantTokens, titleKey } from './relevance.js';
 import { diversifyByDomain, rerankHits } from './rerank.js';
@@ -235,7 +236,7 @@ function synthesisFor(query: string, results: Ranked[]): SynthesisState {
 
 const SCHOLARLY_SKIP =
   'scholarly sources run for research questions, deep mode, or when the fast tier is empty';
-const LONGTAIL_SKIP = 'enable deep search mode to query long-tail sources';
+const LONGTAIL_SKIP = 'long-tail sources not needed for this query (deep search mode available via API)';
 /** Don't start a second wave when the shared budget is already gone. */
 const MIN_FOLLOW_UP_BUDGET_MS = 500;
 
@@ -283,8 +284,8 @@ async function runTieredWebSearch(options: {
   const fast = options.backends.filter((backend) => backendTier(backend) === 'fast');
   const deep = options.backends.filter((backend) => backendTier(backend) === 'deep');
   const longtail = options.backends.filter((backend) => backendTier(backend) === 'longtail');
-  const deepMode = options.mode === 'deep';
-  const researchDeep = deepMode || wantsDeepWebSources(options.query, options.intent);
+  const deepMode = options.mode === 'deep' || wantsLongtailSources(options.query, options.intent);
+  const researchDeep = options.mode === 'deep' || wantsDeepWebSources(options.query, options.intent);
   const fanOptions = {
     query: options.query,
     investigation: options.investigation,
@@ -297,18 +298,16 @@ async function runTieredWebSearch(options: {
   const started = performance.now();
   const primary = await fanOutWebSearch({
     ...fanOptions,
-    backends: researchDeep
-      ? [...fast, ...deep, ...(deepMode ? longtail : [])]
-      : fast,
+    backends: [...fast, ...(researchDeep ? deep : []), ...(deepMode ? longtail : [])],
     budgetMs: options.budgetMs,
   });
 
   const remaining = Math.max(0, options.budgetMs - (performance.now() - started));
   const followUp =
-    !researchDeep && deep.length > 0 && primary.results.length === 0 && remaining >= MIN_FOLLOW_UP_BUDGET_MS
+    (!researchDeep || !deepMode) && primary.results.length === 0 && remaining >= MIN_FOLLOW_UP_BUDGET_MS
       ? await fanOutWebSearch({
           ...fanOptions,
-          backends: deep,
+          backends: [...(!researchDeep ? deep : []), ...(!deepMode ? longtail : [])],
           budgetMs: remaining,
         })
       : null;
@@ -322,7 +321,7 @@ async function runTieredWebSearch(options: {
             primary.results.length === 0 ? 'search budget exhausted' : SCHOLARLY_SKIP,
           ),
         )),
-    ...(deepMode ? [] : longtail.map((backend) => idleBackend(backend, LONGTAIL_SKIP))),
+    ...(deepMode || followUp ? [] : longtail.map((backend) => idleBackend(backend, LONGTAIL_SKIP))),
   ];
 
   return mergeFanResults(primary, followUp ?? { results: [], attempts: [], queriesTried: [] }, {
@@ -370,7 +369,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
 
   const specs = options.backends ?? describeWebProviders(options.config);
   const budgetMs =
-    mode === 'deep'
+    (mode === 'deep' || wantsLongtailSources(query, intent) || wantsDeepWebSources(query, intent))
       ? (options.config.deepSearchBudgetMs ?? DEFAULT_DEEP_SEARCH_BUDGET_MS)
       : (options.config.searchBudgetMs ?? DEFAULT_SEARCH_BUDGET_MS);
   const fan = shouldWeb
@@ -379,7 +378,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
         query,
         investigation: options.investigation,
         intent,
-        limit: Math.max(options.search.limit, WEB_MIN_LIMIT),
+        limit: Math.max(options.search.offset + options.search.limit, WEB_MIN_LIMIT),
         signal: options.signal,
         budgetMs,
         mode,

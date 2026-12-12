@@ -21,6 +21,14 @@ const UK_POSTCODE_RE = /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i;
 
 /** Words that make a short query read as a topic, not a person's name. */
 const NOT_A_NAME = new Set([
+  'ai',
+  'hackbot',
+  'chatbot',
+  'cybersecurity',
+  'software',
+  'security',
+  'history',
+  'technology',
   'hooks',
   'guide',
   'guides',
@@ -121,6 +129,7 @@ export function wantsDeepWebSources(query: string, intent: SearchIntent): boolea
 function looksLikePerson(query: string): boolean {
   const words = stripQuotes(query).split(/\s+/).filter(Boolean);
   if (words.length < 2 || words.length > 4) return false;
+  if (words.some((word) => /^(?:AI|API|CPU|GPU|VPN|DNS|SQL)$/i.test(word))) return false;
   return words.every((word) => {
     if (!/^[\p{L}][\p{L}'-]{1,}$/u.test(word)) return false;
     const lower = word.toLowerCase();
@@ -309,6 +318,13 @@ export function queryVariants(
     if (spelled) push(spelled);
   }
   return out.slice(0, 4);
+}
+
+/** Internal retrieval strategy; never requires a UI mode selector. */
+export function wantsLongtailSources(query: string, intent: SearchIntent): boolean {
+  if (intent === 'research') return true;
+  if (['person', 'email', 'phone', 'username', 'ip', 'network', 'location', 'navigation', 'domain'].includes(intent)) return false;
+  return /\b(?:ai|software|cybersecurity|hackbot|chatbot|history|historical|archive|forum|community|open.source|evidence|controversy|criticism|debate|research|independent)\b/i.test(query);
 }
 
 export function buildSearchActions(query: string, intent: SearchIntent): SearchAction[] {
