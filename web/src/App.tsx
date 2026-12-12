@@ -1290,6 +1290,38 @@ function SearchView({
         </>
       )}
 
+      {currentResult &&
+        (currentResult.attempted.length > 0 ||
+          currentResult.queriesTried.length > 0 ||
+          currentResult.diagnostics.length > 0) && (
+          <details className="search__details">
+            <summary>Search details</summary>
+            {currentResult.attempted.length > 0 && (
+              <p>
+                <strong>Attempted:</strong> {currentResult.attempted.join(', ')}
+              </p>
+            )}
+            {currentResult.queriesTried.length > 0 && (
+              <p>
+                <strong>Queries tried:</strong> {currentResult.queriesTried.join(' · ')}
+              </p>
+            )}
+            {currentResult.diagnostics.length > 0 && (
+              <div className="source-status" aria-label="Search source status">
+                {currentResult.diagnostics.map((item) => (
+                  <span
+                    key={item.id}
+                    className={`source-status__chip source-status__chip--${item.status}`}
+                  >
+                    {item.label}
+                    <em>{item.status.replaceAll('_', '-')}</em>
+                  </span>
+                ))}
+              </div>
+            )}
+          </details>
+        )}
+
       {loading && query.trim() && (
         <p className="search__status" role="status">
           {torMode
