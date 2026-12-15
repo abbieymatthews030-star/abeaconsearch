@@ -16,7 +16,7 @@ export interface SettingOption {
 export interface SettingDefinition {
   id: string;
   section: SettingSection;
-  /** Also render this control in another section (e.g. "direct answers" in both Search and AI). */
+  /** Also render this control in another section (e.g. "direct answers" in both Search and Answers). */
   alsoShowIn?: SettingSection[];
   label: string;
   description?: string;
@@ -38,15 +38,15 @@ export const CLIENT_SETTINGS: SettingDefinition[] = [
     section: 'general',
     label: 'Region',
     description:
-      'Used to format dates/numbers in the interface. Does not change which data sources are used.',
+      'Used to format dates/numbers in the interface and to pick the most likely country when a registration mark fits more than one plate format. Does not change which data sources are used.',
     type: 'select',
     scope: 'client',
     defaultValue: 'AU',
     options: [
+      { value: 'GB', label: 'United Kingdom' },
       { value: 'AU', label: 'Australia' },
-      { value: 'UK', label: 'United Kingdom' },
       { value: 'US', label: 'United States' },
-      { value: 'other', label: 'Other' },
+      { value: 'other', label: 'Other / no preference' },
     ],
   },
   {
@@ -242,6 +242,24 @@ export const CLIENT_SETTINGS: SettingDefinition[] = [
   },
 ];
 
+/**
+ * Replace the Region setting's options with the plate countries this instance
+ * supports (reported by `/api/health`). Falls back to the static shortlist
+ * when the server has not answered yet.
+ */
+export function updateRegionOptions(
+  countries: ReadonlyArray<{ code: string; name: string }>,
+): void {
+  const def = CLIENT_SETTINGS.find((d) => d.id === 'region');
+  if (!def || countries.length === 0) return;
+  def.options = [
+    ...[...countries]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((c) => ({ value: c.code, label: c.name })),
+    { value: 'other', label: 'Other / no preference' },
+  ];
+}
+
 /** Keep a stored client value if it still matches the registry; otherwise use the default. */
 export function sanitizeClientSettingValue(def: SettingDefinition, raw: unknown): unknown {
   if (raw === undefined) return def.defaultValue;
@@ -255,6 +273,13 @@ export function sanitizeClientSettingValue(def: SettingDefinition, raw: unknown)
   }
   if (def.type === 'select' && def.options) {
     const asString = String(raw);
+    // Region options are replaced with the instance's plate countries once
+    // /api/health answers; keep any stored ISO code so the choice survives
+    // reloads before that response arrives.
+    if (def.id === 'region' && (/^[A-Za-z]{2}$/.test(asString) || asString === 'other')) {
+      const code = asString.toUpperCase();
+      return code === 'UK' ? 'GB' : code;
+    }
     const match = def.options.find((o) => o.value === asString);
     if (!match) return def.defaultValue;
     return typeof def.defaultValue === 'number' ? Number(match.value) : match.value;

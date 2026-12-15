@@ -84,6 +84,19 @@ describe('classifyQuery', () => {
     });
   });
 
+  it('detects bare registration marks without the "plate" prefix', () => {
+    expect(classifyQuery('AB12CDE')).toEqual({ kind: 'plate', value: 'AB12CDE', country: 'GB' });
+    expect(classifyQuery('AB12 CDE')).toEqual({ kind: 'plate', value: 'AB12CDE', country: 'GB' });
+    expect(classifyQuery('2737VV')).toEqual({ kind: 'plate', value: '2737VV', country: 'NL' });
+  });
+
+  it('does not mistake everyday terms or lookups for plates', () => {
+    expect(classifyQuery('github')).toEqual({ kind: 'general', value: 'github' });
+    expect(classifyQuery('IPV6')).toEqual({ kind: 'general', value: 'IPV6' });
+    expect(classifyQuery('example.com')).toEqual({ kind: 'domain', value: 'example.com' });
+    expect(classifyQuery('42 * 18')).toEqual({ kind: 'calculation', value: '42 * 18' });
+  });
+
   it('falls back to a plain search for everything else', () => {
     expect(classifyQuery('react hooks')).toEqual({ kind: 'general', value: 'react hooks' });
     expect(classifyQuery('node.js framework')).toEqual({
