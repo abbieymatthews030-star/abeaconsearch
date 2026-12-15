@@ -510,6 +510,13 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       /** Alias for `mode=deep` so `?deep=1` also works. */
       deep: booleanParam(false),
       sourceType: sourceTypeSchema,
+      /** Soft hint (caller's region) used only to break cross-country plate-format ties. */
+      plateHint: z
+        .string()
+        .trim()
+        .max(32)
+        .optional()
+        .transform((value) => normalizeCountryCode(value) ?? undefined),
     });
 
     // --- Universal query ------------------------------------------------------
@@ -541,7 +548,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
           request.raw.off('close', onClose);
         }
       }
-      const classified = classifyQuery(query.q);
+      const classified = classifyQuery(query.q, { plateHint: query.plateHint });
       const investigation = {
         preferPrimarySources: query.preferPrimarySources,
         seekCounterEvidence: query.seekCounterEvidence,

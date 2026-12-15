@@ -310,6 +310,8 @@ export interface SearchParams {
   mode?: 'normal' | 'deep';
   /** Filter results to one source type. */
   sourceType?: 'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic';
+  /** Caller's region, used only to break cross-country plate-format ties. */
+  plateHint?: string;
   dateFrom?: string;
   dateTo?: string;
   language?: string;
@@ -355,6 +357,7 @@ export const api = {
     const qs = new URLSearchParams();
     qs.set('q', params.q);
     appendCommonParams(qs, params);
+    if (params.plateHint) qs.set('plateHint', params.plateHint);
     if (params.investigation?.preferPrimarySources) qs.set('preferPrimarySources', 'true');
     if (params.investigation?.seekCounterEvidence) qs.set('seekCounterEvidence', 'true');
     if (params.investigation?.searchArchives) qs.set('searchArchives', 'true');

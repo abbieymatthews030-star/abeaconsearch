@@ -12,6 +12,8 @@ export { normalizePlate, classifyPlate, formatPlate } from './format.js';
 export { decodeAge } from './age.js';
 export { lookupMemoryTag } from './regions.js';
 export { PlateChecker } from './checker.js';
+export { detectBarePlate } from './detect.js';
+export type { BarePlateMatch } from './detect.js';
 export { DvlaVesProvider } from './providers/dvla-ves.js';
 export { MotHistoryProvider } from './providers/mot-history.js';
 export {

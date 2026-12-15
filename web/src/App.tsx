@@ -33,6 +33,7 @@ import {
   inSection,
   sanitizeClientSettingValue,
   searchSettings,
+  updateRegionOptions,
   serverEntryToDefinition,
   type SettingDefinition,
   type SettingSection,
@@ -57,11 +58,13 @@ function localeForRegion(region: unknown): string | undefined {
   switch (region) {
     case 'AU':
       return 'en-AU';
+    case 'GB':
     case 'UK':
       return 'en-GB';
     case 'US':
       return 'en-US';
     default:
+      // Any other region (or none) follows the browser's own locale.
       return undefined;
   }
 }
@@ -453,13 +456,22 @@ function HeaderClock(): JSX.Element {
     <time
       className="header__clock"
       dateTime={now.toISOString()}
-      aria-label={`Local time: ${now.toLocaleTimeString()}`}
+      aria-label={`Local time: ${now.toLocaleString()}`}
     >
-      {now.toLocaleTimeString(undefined, {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })}
+      <span className="header__clock-date">
+        {now.toLocaleDateString(undefined, {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+        })}
+      </span>
+      <span className="header__clock-time">
+        {now.toLocaleTimeString(undefined, {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })}
+      </span>
     </time>
   );
 }
@@ -501,6 +513,13 @@ export function App(): JSX.Element {
       .catch(() => setHealth(null));
   }, []);
   useEffect(refreshHealth, [refreshHealth]);
+
+  // Offer every supported plate country in Settings → General → Region once
+  // the instance reports them.
+  useEffect(() => {
+    const countries = health?.plateChecks?.countries;
+    if (countries && countries.length > 0) updateRegionOptions(countries);
+  }, [health]);
 
   const retentionDays = clientSettings.values.historyRetentionDays;
   const saveSearchHistory = clientSettings.values.saveSearchHistory !== false;
@@ -633,8 +652,6 @@ export function App(): JSX.Element {
       data-tor={torMode ? 'on' : 'off'}
       data-stage={isHome ? 'home' : 'app'}
     >
-      <div className="app__glow" aria-hidden />
-      <div className="app__grid" aria-hidden />
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
@@ -831,6 +848,10 @@ function SearchView({
   const directAnswers = health?.answer.autoAnswer ?? true;
   const citationsVisible = clientSettings.values.citationsVisible !== false;
   const region = clientSettings.values.region;
+  // Region doubles as the tiebreak country when a bare registration mark fits
+  // more than one country's plate format.
+  const regionCode = typeof region === 'string' ? region.toUpperCase() : '';
+  const plateHint = /^[A-Z]{2}$/.test(regionCode) ? regionCode : undefined;
   const freshness = clientSettings.values.freshness === true;
   const sort: SearchSort = freshness ? 'newest' : 'relevance';
 
@@ -1009,6 +1030,7 @@ function SearchView({
           web: webParam,
           tor: torMode || undefined,
           sourceType: activeSourceType,
+          plateHint,
           ...resultFilters,
         },
         controller.signal,
@@ -1040,6 +1062,7 @@ function SearchView({
     resultFilters,
     webMode,
     torMode,
+    plateHint,
     retryNonce,
   ]);
 
@@ -2549,7 +2572,7 @@ function AnswerCard({
             <p className="answer__body">{data.answer}</p>
           )}
 
-          {data.disclaimer && <p className="answer__disclaimer">⚠ {data.disclaimer}</p>}
+          {data.disclaimer && <p className="answer__disclaimer">{data.disclaimer}</p>}
 
           {data.searchGaps.length > 0 && (
             <div className="answer__gaps">
@@ -2912,11 +2935,11 @@ function CrawlView({ onDone }: { onDone: () => void }): JSX.Element {
 }
 
 const STATUS_ICON: Record<string, string> = {
-  pass: '[ ok ]',
-  warn: '[warn]',
-  fail: '[fail]',
-  info: '[info]',
-  skipped: '[skip]',
+  pass: 'ok',
+  warn: 'warn',
+  fail: 'fail',
+  info: 'info',
+  skipped: 'skip',
 };
 
 /** The plate-check report, shared by the advanced Settings tool and the universal box's plate card. */
@@ -2984,7 +3007,7 @@ function PlateReport({ report }: { report: PlateCheck }): JSX.Element {
         {report.checks.map((check) => (
           <li key={check.id} className={`checks__item checks__item--${check.status}`}>
             <span className="checks__icon" aria-hidden>
-              {STATUS_ICON[check.status] ?? '[ -- ]'}
+              {STATUS_ICON[check.status] ?? '–'}
             </span>
             <span className="checks__label">{check.label}</span>
             <span className="checks__detail">{check.detail}</span>
@@ -3392,9 +3415,9 @@ function AboutView({
         configured providers by default, while <code>/api/search</code> keeps the dedicated local
         index separate. Natural-language questions route to the appropriate search intent; literal
         or embedded domains and IPs get lookup cards, network questions report only what the
-        request reveals, and Beacon evaluates arithmetic, runs{' '}
-        <code>plate &lt;reg&gt;</code> or <code>plate FR &lt;reg&gt;</code> checks across supported
-        countries, and builds cited answers from retrieved sources. Optional Tor mode searches
+        request reveals, and Beacon evaluates arithmetic, checks vehicle registration marks
+        across supported countries — typed as-is, no prefix needed — and builds cited answers
+        from retrieved sources. Optional Tor mode searches
         onion services through a SOCKS proxy. This site asks other search engines not to index it.
       </p>
       <h3>Self-host on your domain</h3>
@@ -3466,8 +3489,8 @@ function PrivacyView({ siteName }: { siteName: string }): JSX.Element {
         </li>
         <li>The local search index is a JSON file on the host (or Docker volume).</li>
         <li>
-          Optional LLM keys (Anthropic / OpenAI-compatible) are used only to rewrite answers from
-          retrieved sources — never required for search itself.
+          Optional answer-model keys (Anthropic / OpenAI-compatible endpoints) are used only to
+          rewrite answers from retrieved sources — never required for search itself.
         </li>
       </ul>
       <h3>Third-party requests</h3>
@@ -3507,7 +3530,7 @@ const SECTIONS: Array<[SettingSection, string]> = [
   ['general', 'General'],
   ['search', 'Search'],
   ['sources', 'Sources'],
-  ['ai', 'AI & Answers'],
+  ['ai', 'Answers'],
   ['privacy', 'Privacy'],
   ['advanced', 'Advanced'],
 ];
@@ -3936,8 +3959,8 @@ function PrivacySection({
             configured, is sent to that provider, and the pages it returns are fetched directly.
           </li>
           <li>
-            A configured LLM (Anthropic, or an OpenAI-compatible endpoint) receives the retrieved
-            source extracts, not your raw query, to write the final answer.
+            A configured answer model (Anthropic, or an OpenAI-compatible endpoint) receives the
+            retrieved source extracts, not your raw query, to write the final answer.
           </li>
           <li>
             A plate check validates the mark for the selected country. For the UK, it can also query
@@ -4139,8 +4162,8 @@ function AdvancedSection({
       <details className="settings__group">
         <summary>MCP</summary>
         <p className="notice">
-          <code>beacon-mcp</code> exposes the plate checker and the search index as tools for Claude
-          and other MCP clients. See the Docs tab for the CLI commands.
+          <code>beacon-mcp</code> exposes the plate checker and the search index as tools for MCP
+          clients. See the Docs tab for the CLI commands.
         </p>
       </details>
 
@@ -4659,7 +4682,7 @@ function SettingsView({
           )}
           {section === 'ai' && (
             <SettingsSection
-              title="AI & Answers"
+              title="Answers"
               section="ai"
               clientSettings={clientSettings}
               serverSettings={serverSettings}

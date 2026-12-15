@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import type { DomainLookup } from './lookups/domain.js';
 import type { IpLookup } from './lookups/ip.js';
 import { normalizeCountryCode } from './plate/countries/index.js';
+import { detectBarePlate } from './plate/detect.js';
 import { parsePlateQuery } from './plate/parse-query.js';
 import type { PlateCheck } from './plate/types.js';
 import { CALCULATION_RE, DOMAIN_RE, NETWORK_QUERY_RE, PLATE_RE } from './query-patterns.js';
@@ -50,7 +51,7 @@ function embeddedDomain(q: string): string | undefined {
  * right lookup. Pure and synchronous — no I/O happens here, only the actual
  * lookups (domain/IP/plate) make network calls.
  */
-export function classifyQuery(raw: string): ClassifiedQuery {
+export function classifyQuery(raw: string, options?: { plateHint?: string }): ClassifiedQuery {
   const q = raw.trim();
 
   if (PLATE_RE.test(q)) {
@@ -80,6 +81,20 @@ export function classifyQuery(raw: string): ClassifiedQuery {
   if (DOMAIN_RE.test(q)) return { kind: 'domain', value: q.toLowerCase() };
 
   if (NETWORK_QUERY_RE.test(q)) return { kind: 'network', value: q };
+
+  // A bare registration mark ("AB12 CDE", "2737VV") routes to the plate
+  // checker without needing the "plate" prefix.
+  const barePlate = detectBarePlate(q, options?.plateHint);
+  if (barePlate) {
+    return {
+      kind: 'plate',
+      value: barePlate.value,
+      country: barePlate.country,
+      ...(barePlate.ambiguous
+        ? { ambiguous: true, ...(barePlate.note ? { note: barePlate.note } : {}) }
+        : {}),
+    };
+  }
 
   if (TARGET_CONTEXT_RE.test(q)) {
     const ip = embeddedIp(q);

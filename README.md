@@ -263,7 +263,8 @@ beacon plate "AB-123-CD" --country FR            # France SIV
 beacon plate "ABC1234" -c US --json
 curl 'http://localhost:7700/api/plate/countries'
 curl 'http://localhost:7700/api/plate/AB12CDE?country=GB&vehicle=false&mot=false'
-# Universal search box:  plate FR AB-123-CD
+# Universal search box:  AB-123-CD   (bare marks are detected automatically;
+#                          "plate FR AB-123-CD" forces a country)
 ```
 
 Set `BEACON_PLATE_INDEX_RESULTS=true` (or pass `index=true`) to save every check
