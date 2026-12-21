@@ -332,6 +332,22 @@ describe('HTTP API', () => {
     });
   });
 
+  it('searches all source tiers by default while allowing normal mode opt-out', async () => {
+    const standard = await app.inject({
+      method: 'GET',
+      url: '/api/query?q=exoplanet&web=off',
+    });
+    expect(standard.statusCode).toBe(200);
+    expect(standard.json().mode).toBe('deep');
+
+    const normal = await app.inject({
+      method: 'GET',
+      url: '/api/query?q=exoplanet&web=off&mode=normal',
+    });
+    expect(normal.statusCode).toBe(200);
+    expect(normal.json().mode).toBe('normal');
+  });
+
   it('supports deep mode and its legacy alias on the universal query endpoint', async () => {
     for (const params of ['mode=deep', 'deep=1']) {
       const res = await app.inject({
