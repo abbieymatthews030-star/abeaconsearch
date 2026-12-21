@@ -21,7 +21,7 @@ const READY_INTERVAL_MS = 200;
  * container that is already running. The Durable Object compares it with the
  * value stored in its own storage and restarts the container when they differ.
  */
-const CONTAINER_REVISION = '2026-12-12.1';
+const CONTAINER_REVISION = '2026-12-21.1';
 
 /** Secrets and runtime settings copied from the Worker into the container. */
 const PASSTHROUGH = [
