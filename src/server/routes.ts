@@ -489,7 +489,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       .union([z.string(), z.boolean()])
       .optional()
       .transform((v): 'normal' | 'deep' => {
-        if (v === undefined) return 'normal';
+        if (v === undefined) return 'deep';
         if (typeof v === 'boolean') return v ? 'deep' : 'normal';
         const s = v.trim().toLowerCase();
         if (s === 'deep' || s === 'true' || s === 'on' || s === '1') return 'deep';
