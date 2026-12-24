@@ -3063,7 +3063,7 @@ function PlateReport({ report }: { report: PlateCheck }): JSX.Element {
       {report.country.code === 'AU' && (
         <section aria-label="Official Australian vehicle checks">
           <p>Check rego with the issuing state or territory. These links do not send your plate.</p>
-          <div className="empty__actions">
+          <div className="empty__actions" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
             {Object.entries(AU_REGO).map(([state, url]) => (
               <a key={state} href={url} target="_blank" rel="noopener noreferrer">{state}</a>
             ))}

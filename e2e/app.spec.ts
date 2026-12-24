@@ -446,7 +446,7 @@ test('same-query retry runs once and ignores pending duplicates', async ({ page 
   await input.fill('cats');
   await input.press('Enter');
   await expect.poll(() => requests.length).toBe(1);
-  await requests[0].fulfill({ status: 500, json: { error: 'Search failed' } });
+  await requests[0]!.fulfill({ status: 500, json: { error: 'Search failed' } });
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect.poll(() => requests.length).toBe(2);
   await input.fill(' cats ');
@@ -454,11 +454,11 @@ test('same-query retry runs once and ignores pending duplicates', async ({ page 
   await page.getByRole('search').dispatchEvent('submit');
   await page.waitForTimeout(500); // Cross the 400 ms typing delay.
   expect(requests).toHaveLength(2);
-  await fulfillJson(requests[1], envelope('cats'));
+  await fulfillJson(requests[1]!, envelope('cats'));
   await expect(page.getByText('CATS RESULT', { exact: true })).toBeVisible();
   await input.press('Enter');
   await expect.poll(() => requests.length).toBe(3);
-  await fulfillJson(requests[2], envelope('cats', { titles: ['UPDATED RESULT'] }));
+  await fulfillJson(requests[2]!, envelope('cats', { titles: ['UPDATED RESULT'] }));
   await expect(page.getByText('UPDATED RESULT')).toBeVisible();
 });
 
@@ -480,10 +480,10 @@ test('editing a pending submission never replays the previous debounced query', 
   await input.fill('beta');
   await input.press('Enter');
   await expect.poll(() => pending.length).toBe(2);
-  await fulfillJson(pending[0], envelope('alpha'));
+  await fulfillJson(pending[0]!, envelope('alpha'));
   await page.getByRole('search').dispatchEvent('submit');
   await page.waitForTimeout(500);
   expect(queries).toEqual(['seed', 'alpha', 'beta']);
-  await fulfillJson(pending[1], envelope('beta'));
+  await fulfillJson(pending[1]!, envelope('beta'));
   await expect(page.getByText('BETA RESULT', { exact: true })).toBeVisible();
 });
