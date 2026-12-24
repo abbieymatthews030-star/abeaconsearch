@@ -56,6 +56,16 @@ describe('country format checks', () => {
     expect(report.notices.join(' ')).toContain('pattern suggests');
   });
 
+  it.each([
+    ['00aaa', '00 AAA'],
+    ['12 ABC', '12 ABC'],
+    ['123ABC', '123 ABC'],
+  ])('formats %s with a tentative Queensland hint', async (plate, formatted) => {
+    const report = await checker.check(plate, { country: 'AU' });
+    expect(report).toMatchObject({ valid: true, format: 'au-qld', formatted, region: { memoryTag: 'QLD' } });
+    expect(report.notices.join(' ')).toContain('pattern suggests Queensland');
+  });
+
   it('validates a French SIV plate and skips live vehicle APIs', async () => {
     const report = await checker.check('AB-123-CD', {
       country: 'FR',

@@ -1229,7 +1229,7 @@ const au: CountryDefinition = {
       { format: 'au-nsw', re: /^[A-Z]{2}\d{2}[A-Z]{2}$/ }, // AA00AA
       { format: 'au-vic', re: /^[A-Z]{3}\d{3}$/ }, // AAA000
       { format: 'au-vic', re: /^\d[A-Z]{2}\d[A-Z]{2}$/ }, // 1AA1AA
-      { format: 'au-qld', re: /^\d{3}[A-Z]{3}$/ }, // 000AAA
+      { format: 'au-qld', re: /^\d{2,3}[A-Z]{3}$/ }, // 00AAA or 000AAA
       { format: 'au-general', re: /^[A-Z]\d{2}[A-Z]{2}$/ }, // shared by multiple state series
       { format: 'au-sa', re: /^S\d{3}[A-Z]{3}$/ }, // S000AAA
       { format: 'au-wa', re: /^1[A-Z]{3}\d{3}$/ }, // 1AAA000
@@ -1243,7 +1243,7 @@ const au: CountryDefinition = {
   formatDisplay: (n, format) => {
     if (format === 'au-nsw') return spaced(n, [2, 4]);
     if (format === 'au-vic' && /^[A-Z]{3}\d{3}$/.test(n)) return spaced(n, [3]);
-    if (format === 'au-qld' && /^\d{3}[A-Z]{3}$/.test(n)) return spaced(n, [3]);
+    if (format === 'au-qld') return spaced(n, [n.length - 3]);
     if (format === 'au-sa') return spaced(n, [1, 4]);
     if (n.length === 6) return spaced(n, [3]);
     return n;

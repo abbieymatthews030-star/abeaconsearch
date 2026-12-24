@@ -84,6 +84,21 @@ describe('classifyQuery', () => {
     });
   });
 
+  it.each([
+    ['plate ABC123 au', 'ABC123'],
+    ['plate 00AAA AUS', '00AAA'],
+    ['plate 12 ABC Australia', '12ABC'],
+    ['plate AU ABC 123', 'ABC123'],
+  ])('separates the Australian country in %s', (query, value) => {
+    expect(classifyQuery(query)).toEqual({ kind: 'plate', value, country: 'AU' });
+  });
+
+  it.each(['WA', 'SA', 'NT', 'QLD', 'VIC', 'NSW', 'ACT', 'TAS'])('keeps %s ambiguous', (state) => {
+    expect(classifyQuery(`plate 00AAA ${state}`)).toEqual({
+      kind: 'plate', value: '00AAA', ambiguous: true, note: expect.stringContaining(state),
+    });
+  });
+
   it('detects bare registration marks without the "plate" prefix', () => {
     expect(classifyQuery('AB12CDE')).toEqual({ kind: 'plate', value: 'AB12CDE', country: 'GB' });
     expect(classifyQuery('AB12 CDE')).toEqual({ kind: 'plate', value: 'AB12CDE', country: 'GB' });

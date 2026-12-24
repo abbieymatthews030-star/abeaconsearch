@@ -306,8 +306,6 @@ export interface SearchParams {
   tor?: boolean;
   /** Focus retrieval on primary sources, counterevidence, or archival material. */
   investigation?: InvestigationOptions;
-  /** `deep` fans out to Wayback / Common Crawl / HN / Reddit / Marginalia. */
-  mode?: 'normal' | 'deep';
   /** Filter results to one source type. */
   sourceType?: 'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic';
   /** Caller's region, used only to break cross-country plate-format ties. */
@@ -330,8 +328,8 @@ function appendCommonParams(qs: URLSearchParams, params: SearchParams): void {
   if (params.fuzzy === false) qs.set('fuzzy', 'false');
   if (params.prefix === false) qs.set('prefix', 'false');
   if (params.web) qs.set('web', params.web);
+  // Omit mode for the API's full-tier default. Tor uses its own flag.
   if (params.tor) qs.set('tor', 'true');
-  if (params.mode && !params.tor) qs.set('mode', params.mode);
   if (params.sourceType) qs.set('sourceType', params.sourceType);
   if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
   if (params.dateTo) qs.set('dateTo', params.dateTo);

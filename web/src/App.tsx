@@ -1,3 +1,4 @@
+import { AU_REGO, PPSR, unavailableSources, canSubmit } from './search-feedback';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
@@ -859,7 +860,6 @@ function SearchView({
     'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic' | undefined
   >();
   const [resultFilters, setResultFilters] = useState<{
-    mode?: 'normal';
     dateFrom?: string;
     dateTo?: string;
     language?: string;
@@ -871,9 +871,14 @@ function SearchView({
   const [result, setResult] = useState<UniversalQueryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const debouncedQuery = useDebounced(input, 400);
-  const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
-  const query = submittedQuery === input.trim() ? submittedQuery : debouncedQuery;
+  const inFlightQuery = useRef<string | null>(null);
+  const [query, setQuery] = useState(() => input.trim());
+
+  // Keep the last committed search while an edit is waiting to settle.
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(input.trim()), 400);
+    return () => clearTimeout(timer);
+  }, [input]);
   const answerQuery = useDebounced(input.trim(), 900);
   const historyQuery = useDebounced(input.trim(), 1500);
   const abortRef = useRef<AbortController | null>(null);
@@ -927,7 +932,7 @@ function SearchView({
   useEffect(() => {
     if (pendingQuery == null) return;
     if (pendingQuery !== input) return;
-    setSubmittedQuery(pendingQuery);
+    setQuery(pendingQuery.trim());
     onPendingConsumed();
   }, [pendingQuery, input, onPendingConsumed]);
 
@@ -997,6 +1002,7 @@ function SearchView({
   useEffect(() => {
     abortRef.current?.abort();
     const seq = ++searchSeq.current;
+    inFlightQuery.current = query.trim() || null;
     if (!query.trim()) {
       setLoading(false);
       setResult(null);
@@ -1048,6 +1054,7 @@ function SearchView({
       })
       .finally(() => {
         if (seq !== searchSeq.current || controller.signal.aborted) return;
+        inFlightQuery.current = null;
         setLoading(false);
       });
     return () => controller.abort();
@@ -1113,7 +1120,6 @@ function SearchView({
   }, [suggestions]);
 
   const pickSuggestion = (s: string) => {
-    setSubmittedQuery(null);
     onInputChange(s);
     setSuggestOpen(false);
     setActiveSuggestion(-1);
@@ -1155,6 +1161,7 @@ function SearchView({
     !answerLoading &&
     !answerHasProse,
   );
+  const unavailable = showEmpty ? unavailableSources(currentResult?.diagnostics ?? []) : '';
   const torIssue = torMode
     ? currentResult?.diagnostics.find((item) => item.id === 'tor' && item.status !== 'ok')?.detail
     : undefined;
@@ -1163,8 +1170,9 @@ function SearchView({
   const showReady = Boolean(!input.trim() && !loading);
 
   const submitQuery = (q: string) => {
-    if (!q) return;
-    setSubmittedQuery(q);
+    if (!canSubmit(q, inFlightQuery.current)) return;
+    inFlightQuery.current = q;
+    setQuery(q);
     setSuggestOpen(false);
     setActiveSuggestion(-1);
     setLoading(true);
@@ -1188,7 +1196,6 @@ function SearchView({
           placeholder={showReady ? 'Ask, look up, or search…' : 'Search anything…'}
           value={input}
           onChange={(event) => {
-            setSubmittedQuery(null);
             onInputChange(event.target.value);
             setSuggestOpen(true);
           }}
@@ -1225,8 +1232,10 @@ function SearchView({
             activeSuggestion >= 0 ? `search-suggest-${activeSuggestion}` : undefined
           }
         />
-        <button type="submit" className="search__submit" disabled={!input.trim()}>
-          <SearchButtonContent loading={loading && Boolean(input.trim())} />
+        <button type="submit" className="search__submit"
+          aria-busy={loading}
+          disabled={!canSubmit(input, loading ? query : null)}>
+          <SearchButtonContent loading={loading && !!input.trim() && input.trim() === query.trim()} />
         </button>
       </div>
       {suggestOpen && input.trim().length >= 2 && suggestions.length > 0 && (
@@ -1289,7 +1298,7 @@ function SearchView({
       {error && (
         <p className="notice notice--error">
           {error}{' '}
-          <button type="button" className="btn" onClick={() => setRetryNonce((n) => n + 1)}>
+          <button type="button" className="btn" onClick={() => submitQuery(input.trim())}>
             Retry
           </button>
         </p>
@@ -1385,21 +1394,6 @@ function SearchView({
         <details className="search__filters">
           <summary>Search filters</summary>
           <div className="search__filters-grid">
-            {webMode !== 'off' && (
-              <label>
-                Search depth
-                <select
-                  value={resultFilters.mode ?? 'deep'}
-                  onChange={(event) => {
-                    const mode = event.target.value === 'normal' ? 'normal' : undefined;
-                    setResultFilters((current) => ({ ...current, mode }));
-                  }}
-                >
-                  <option value="deep">Deep (default)</option>
-                  <option value="normal">Normal (adaptive sources)</option>
-                </select>
-              </label>
-            )}
             <label>
               From
               <input
@@ -1603,6 +1597,7 @@ function SearchView({
                     ? 'Some sources could not be reached; results may be incomplete.'
                     : 'No results found.'}
           </p>
+          {unavailable && <p>Unavailable or incomplete sources: {unavailable}</p>}
           {currentResult?.rewrites?.length ? (
             <div className="empty__actions">
               <strong>Did you mean:</strong>
@@ -3065,6 +3060,20 @@ function PlateReport({ report }: { report: PlateCheck }): JSX.Element {
         </details>
       )}
 
+      {report.country.code === 'AU' && (
+        <section aria-label="Official Australian vehicle checks">
+          <p>Check rego with the issuing state or territory. These links do not send your plate.</p>
+          <div className="empty__actions">
+            {Object.entries(AU_REGO).map(([state, url]) => (
+              <a key={state} href={url} target="_blank" rel="noopener noreferrer">{state}</a>
+            ))}
+          </div>
+          <p>
+            <a href={PPSR} target="_blank" rel="noopener noreferrer">PPSR vehicle search</a>
+            {' '}requires a VIN or chassis number.
+          </p>
+        </section>
+      )}
       <p className="plate__sources">Sources: {report.sources.join(', ')}</p>
     </div>
   );

@@ -14,7 +14,7 @@ export type QueryKind = 'domain' | 'ip' | 'network' | 'calculation' | 'plate' | 
 export interface ClassifiedQuery {
   kind: QueryKind;
   value: string;
-  /** ISO country code when the query is `plate <country> <registration>`. */
+  /** ISO country code supplied before or after the registration. */
   country?: string;
   /** Set for plate queries whose input contained more than one plausible token. */
   ambiguous?: boolean;
@@ -58,10 +58,11 @@ export function classifyQuery(raw: string, options?: { plateHint?: string }): Cl
     const plateInput = q.replace(/^plate\s+/i, '').trim();
     const tokens = plateInput.split(/\s+/).filter(Boolean);
     const explicitCountry = tokens.length > 1 ? normalizeCountryCode(tokens[0]) : null;
-    const country = explicitCountry ?? undefined;
-    const registrationInput =
-      explicitCountry !== null ? tokens.slice(1).join(' ') : plateInput;
-    const parsed = parsePlateQuery(registrationInput);
+    const auSuffix = !explicitCountry && tokens.length > 1 && /^(?:au|aus|australia)$/i.test(tokens.at(-1)!);
+    const country = explicitCountry ?? (auSuffix ? 'AU' : undefined);
+    if (explicitCountry) tokens.shift();
+    else if (auSuffix) tokens.pop();
+    const parsed = parsePlateQuery(tokens.join(' '));
     if (parsed) {
       return {
         kind: 'plate',

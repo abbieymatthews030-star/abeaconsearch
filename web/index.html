@@ -35,6 +35,18 @@
     />
     <meta name="twitter:image" content="/og.svg" />
     <script src="/theme-init.js"></script>
+    <style>
+      body { margin: 0; }
+      .beacon-boot { min-height: 100vh; display: grid; place-items: center; background: #f7f6f2; color: #191919; font: 1rem system-ui; }
+      html[data-theme="dark"] .beacon-boot { background: #0c0c0d; color: #f7f6f2; }
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme]) .beacon-boot { background: #0c0c0d; color: #f7f6f2; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .beacon-boot span::before { content: ""; display: block; margin: 0 auto 1rem; width: 1.5rem; height: 1.5rem; border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: boot-spin .8s linear infinite; }
+        @keyframes boot-spin { to { transform: rotate(360deg); } }
+      }
+    </style>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="sitemap" href="/sitemap.xml" type="application/xml" />
@@ -88,7 +100,8 @@
     </script>
   </head>
   <body>
-    <div id="root"><main><h1>Beacon Search</h1><p>Beacon Search is an open-source full-text search engine that searches multiple sources and provides web results and cited answers. Search without creating an account.</p><p>Explore the <a href="https://github.com/abbieymatthews030-star/abeaconsearch">source code and documentation</a>.</p></main></div>
+    <div id="root"><div class="beacon-boot" role="status"><span>Loading Beacon Search&hellip;</span></div></div>
+    <noscript><style>.beacon-boot { display: none; }</style><main><h1>Beacon Search</h1><p>Beacon Search is an open-source full-text search engine that searches multiple sources and provides web results and cited answers. Search without creating an account.</p><p>Explore the <a href="https://github.com/abbieymatthews030-star/abeaconsearch">source code and documentation</a>.</p></main></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

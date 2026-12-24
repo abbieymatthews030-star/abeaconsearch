@@ -23,7 +23,9 @@ export function parsePlateQuery(raw: string): PlateQueryParse | null {
   const first = normalizePlate(tokens[0] ?? '');
   if (tokens.length > 1) {
     const joined = normalizePlate(`${tokens[0]} ${tokens[1]}`);
-    if (first.length > 0 && joined.length >= 2 && joined.length <= 8) {
+    // A short state hint can fit within the length limit of a single mark.
+    const stateHint = first.length >= 5 && /^(NSW|VIC|QLD|SA|WA|TAS|ACT|NT)$/i.test(tokens[1]!);
+    if (!stateHint && first.length > 0 && joined.length >= 2 && joined.length <= 8) {
       const trailing = tokens.slice(2);
       return {
         value: joined,

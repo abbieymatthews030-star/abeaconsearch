@@ -6,15 +6,18 @@ afterEach(() => {
 });
 
 it.each([
-  [undefined, false, null],
-  ['normal', false, 'normal'],
-  ['deep', false, 'deep'],
-  ['normal', true, null],
-] as const)('sends mode %s with Tor %s', async (mode, tor, expected) => {
+  [undefined, false],
+  ['force', false],
+  ['off', false],
+  [undefined, true],
+] as const)('omits stale mode for web=%s tor=%s', async (web, tor) => {
   const request = vi.fn(async (_url: string) => Response.json({}));
   vi.stubGlobal('fetch', request);
-  await api.query({ q: 'example', mode, tor });
+  const stale = { mode: 'deep' };
+  await api.query({ q: 'ABC123', plateHint: 'AU', web, tor, ...stale });
   const params = new URL(request.mock.calls[0]![0], 'https://example.test').searchParams;
-  expect(params.get('mode')).toBe(expected);
-  expect(params.has('tor')).toBe(tor);
+  expect(params.has('mode')).toBe(false);
+  expect(params.get('plateHint')).toBe('AU');
+  expect(params.get('web')).toBe(web ?? null);
+  expect(params.get('tor')).toBe(tor ? 'true' : null);
 });

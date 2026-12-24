@@ -33,6 +33,11 @@ describe('ui contract', () => {
     expect(missing).toEqual([]);
   });
 
+  it('keeps retrieval depth out of search filters and saved settings', () => {
+    expect(app).not.toMatch(/Search depth|resultFilters\.mode/);
+    expect(CLIENT_SETTINGS.map((setting) => setting.id)).not.toContain('searchMode');
+  });
+
   it('keeps Tor mode transient and controlled by the header button', () => {
     expect(CLIENT_SETTINGS.some((setting) => setting.id === 'torMode')).toBe(false);
     expect(app).toContain('const [torMode, setTorMode] = useState(false);');

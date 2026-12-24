@@ -435,3 +435,55 @@ test('search filters are sent to the API and show result metadata', async ({ pag
   await expect(result).toContainText('GB');
   await expect(result).toContainText('en');
 });
+
+test('same-query retry runs once and ignores pending duplicates', async ({ page }) => {
+  const requests: Route[] = [];
+  await page.route('**/api/query*', (route) => {
+    requests.push(route);
+  });
+  await page.goto('/');
+  const input = page.getByLabel('Search query');
+  await input.fill('cats');
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(1);
+  await requests[0].fulfill({ status: 500, json: { error: 'Search failed' } });
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect.poll(() => requests.length).toBe(2);
+  await input.fill(' cats ');
+  await input.press('Enter');
+  await page.getByRole('search').dispatchEvent('submit');
+  await page.waitForTimeout(500); // Cross the 400 ms typing delay.
+  expect(requests).toHaveLength(2);
+  await fulfillJson(requests[1], envelope('cats'));
+  await expect(page.getByText('CATS RESULT', { exact: true })).toBeVisible();
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(3);
+  await fulfillJson(requests[2], envelope('cats', { titles: ['UPDATED RESULT'] }));
+  await expect(page.getByText('UPDATED RESULT')).toBeVisible();
+});
+
+test('editing a pending submission never replays the previous debounced query', async ({ page }) => {
+  const queries: string[] = [];
+  const pending: Route[] = [];
+  await page.route('**/api/query*', (route) => {
+    const q = new URL(route.request().url()).searchParams.get('q')!;
+    queries.push(q);
+    if (q === 'seed') return fulfillJson(route, envelope(q));
+    pending.push(route);
+  });
+  await page.goto('/?q=seed');
+  await expect(page.getByText('SEED RESULT', { exact: true })).toBeVisible();
+  const input = page.getByLabel('Search query');
+  await input.fill('alpha');
+  await input.press('Enter');
+  await expect.poll(() => pending.length).toBe(1);
+  await input.fill('beta');
+  await input.press('Enter');
+  await expect.poll(() => pending.length).toBe(2);
+  await fulfillJson(pending[0], envelope('alpha'));
+  await page.getByRole('search').dispatchEvent('submit');
+  await page.waitForTimeout(500);
+  expect(queries).toEqual(['seed', 'alpha', 'beta']);
+  await fulfillJson(pending[1], envelope('beta'));
+  await expect(page.getByText('BETA RESULT', { exact: true })).toBeVisible();
+});
