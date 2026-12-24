@@ -1233,9 +1233,8 @@ const au: CountryDefinition = {
       { format: 'au-general', re: /^[A-Z]\d{2}[A-Z]{2}$/ }, // shared by multiple state series
       { format: 'au-sa', re: /^S\d{3}[A-Z]{3}$/ }, // S000AAA
       { format: 'au-wa', re: /^1[A-Z]{3}\d{3}$/ }, // 1AAA000
-      { format: 'au-wa', re: /^[A-Z]{3}\d{2}[A-Z]$/ },
-      { format: 'au-tas', re: /^[A-Z]\d{2}[A-Z]{2}$/ },
       { format: 'au-act', re: /^Y[A-Z]{2}\d{2}[A-Z]$/ }, // YAA00A
+      { format: 'au-wa', re: /^[A-Z]{3}\d{2}[A-Z]$/ },
       { format: 'au-nt', re: /^[A-Z]{2}\d{2}[A-Z]$/ },
       { format: 'au-general', re: /^[A-Z0-9]{5,7}$/ },
     ]);
@@ -1249,14 +1248,22 @@ const au: CountryDefinition = {
     if (n.length === 6) return spaced(n, [3]);
     return n;
   },
-  decode: (_n, format) => {
+  decode: (n, format) => {
+    // Keep the legacy format ID for clients, but avoid inferring Victoria from ABC123.
+    if (format === 'au-vic' && /^[A-Z]{3}\d{3}$/.test(n)) {
+      return {
+        age: null,
+        region: null,
+        notices: ['Several states and territories use this pattern. Check with the issuing road authority.'],
+      };
+    }
     const stateKey = format.replace('au-', '').toUpperCase();
     const state = AU_STATE_HINTS[stateKey];
     return {
       age: null,
       region: state ? regionOf(stateKey, state, state, state) : null,
       notices: state
-        ? undefined
+        ? [`The pattern suggests ${state}. Confirm registration with the issuing road authority.`]
         : [
             'Australian plates are state/territory-specific. Matched a general pattern — confirm against the issuing state authority for a definitive record.',
           ],

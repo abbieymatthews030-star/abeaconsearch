@@ -331,7 +331,7 @@ function appendCommonParams(qs: URLSearchParams, params: SearchParams): void {
   if (params.prefix === false) qs.set('prefix', 'false');
   if (params.web) qs.set('web', params.web);
   if (params.tor) qs.set('tor', 'true');
-  if (params.mode === 'deep') qs.set('mode', 'deep');
+  if (params.mode && !params.tor) qs.set('mode', params.mode);
   if (params.sourceType) qs.set('sourceType', params.sourceType);
   if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
   if (params.dateTo) qs.set('dateTo', params.dateTo);

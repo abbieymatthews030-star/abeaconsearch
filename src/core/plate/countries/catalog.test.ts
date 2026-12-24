@@ -38,6 +38,24 @@ describe('plate countries registry', () => {
 describe('country format checks', () => {
   const checker = new PlateChecker({ now: () => new Date('2026-09-01T00:00:00Z') });
 
+  it('keeps shared Australian formats ambiguous without changing display or format ID', async () => {
+    const report = await checker.check('abc-123', { country: 'AUS' });
+    expect(report).toMatchObject({ valid: true, format: 'au-vic', formatted: 'ABC 123', region: null });
+    expect(report.notices.join(' ')).toContain('Several states');
+  });
+
+  it.each([
+    ['YAB12C', 'au-act', 'ACT'],
+    ['ABC12D', 'au-wa', 'WA'],
+    ['1AB2CD', 'au-vic', 'VIC'],
+    ['AB12CD', 'au-nsw', 'NSW'],
+    ['123ABC', 'au-qld', 'QLD'],
+  ])('treats %s as an Australian state hint', async (plate, format, memoryTag) => {
+    const report = await checker.check(plate, { country: 'AU' });
+    expect(report).toMatchObject({ format, region: { memoryTag } });
+    expect(report.notices.join(' ')).toContain('pattern suggests');
+  });
+
   it('validates a French SIV plate and skips live vehicle APIs', async () => {
     const report = await checker.check('AB-123-CD', {
       country: 'FR',

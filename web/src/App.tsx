@@ -859,6 +859,7 @@ function SearchView({
     'forum' | 'archive' | 'official' | 'news' | 'blog' | 'academic' | undefined
   >();
   const [resultFilters, setResultFilters] = useState<{
+    mode?: 'normal';
     dateFrom?: string;
     dateTo?: string;
     language?: string;
@@ -1384,6 +1385,21 @@ function SearchView({
         <details className="search__filters">
           <summary>Search filters</summary>
           <div className="search__filters-grid">
+            {webMode !== 'off' && (
+              <label>
+                Search depth
+                <select
+                  value={resultFilters.mode ?? 'deep'}
+                  onChange={(event) => {
+                    const mode = event.target.value === 'normal' ? 'normal' : undefined;
+                    setResultFilters((current) => ({ ...current, mode }));
+                  }}
+                >
+                  <option value="deep">Deep (default)</option>
+                  <option value="normal">Normal (adaptive sources)</option>
+                </select>
+              </label>
+            )}
             <label>
               From
               <input
