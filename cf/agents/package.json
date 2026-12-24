@@ -1,0 +1,11 @@
+{
+  "name": "abeacon-agents",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "agents": "0.38.1"
+  },
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  }
+}

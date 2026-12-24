@@ -1,0 +1,29 @@
+name: Deploy search agents
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['cf/agents/**', '.github/workflows/search-agents.yml']
+permissions:
+  contents: read
+concurrency:
+  group: abeacon-agents-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cf/agents
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - run: npm ci --ignore-scripts
+      - run: node --test checks.test.mjs
+      - run: npx --no-install wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 4f03dba9c82da283e4530bf7bbd931fe
+          WRANGLER_SEND_METRICS: 'false'

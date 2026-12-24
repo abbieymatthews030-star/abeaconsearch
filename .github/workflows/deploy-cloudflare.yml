@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore: ['cf/agents/**', '.github/workflows/search-agents.yml', '.github/workflows/deploy-cloudflare.yml']
 
 concurrency:
   group: cloudflare-deploy-${{ github.ref }}

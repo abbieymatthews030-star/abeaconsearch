@@ -1,0 +1,12 @@
+{
+  "name": "abeacon-agents",
+  "main": "index.js",
+  "compatibility_date": "2026-11-29",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "durable_objects": {"bindings": [
+    {"name": "Availability", "class_name": "Availability"},
+    {"name": "SearchQuality", "class_name": "SearchQuality"}
+  ]},
+  "migrations": [{"tag":"v1","new_sqlite_classes":["Availability","SearchQuality"]}]
+}
