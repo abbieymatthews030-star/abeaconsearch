@@ -55,7 +55,7 @@ const SPA_PAGES: Record<string, SpaPage> = {
   },
   '/history': {
     title: 'Search history · {site}',
-    description: 'Your search history is stored only in this browser.',
+    description: 'Manage the history saved in this browser. See Privacy for server logging.',
     canonicalPath: '/history',
   },
   '/images': {

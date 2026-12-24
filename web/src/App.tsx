@@ -376,7 +376,7 @@ const TAB_META: Record<Tab, { title: string; description: string; robots: string
   },
   history: {
     title: 'Search history · {site}',
-    description: 'Your search history is stored only in this browser.',
+    description: 'Manage the history saved in this browser. See Privacy for server logging.',
     robots: NOINDEX,
   },
   about: {
@@ -1254,6 +1254,10 @@ function SearchView({
     </form>
   );
 
+  const loggingNotice = (
+    <small>ABeaconSearch logs submitted queries for 30 days. Avoid sensitive details. <a href="/privacy">Privacy</a></small>
+  );
+
   if (showReady) {
     return (
       <section className="search search--home" data-search-intent={result?.intent}>
@@ -1263,6 +1267,7 @@ function SearchView({
           </div>
           <h1 className="hero__brand">{siteName}</h1>
           {searchForm}
+          {loggingNotice}
           <p className="hero__hint">
             {torMode ? 'Tor mode on · directory links remain visible if SOCKS is offline' : 'No account required'}
           </p>
@@ -1278,6 +1283,7 @@ function SearchView({
       data-search-synthesis={currentResult?.synthesis}
     >
       {searchForm}
+      {loggingNotice}
 
       {error && (
         <p className="notice notice--error">
@@ -3471,6 +3477,19 @@ function PrivacyView({ siteName }: { siteName: string }): JSX.Element {
         {siteName} is self-hosted software. What is logged or stored depends on how this instance is
         configured by its operator — there is no Beacon Search cloud that receives your queries by
         default.
+      </p>
+      <h3>Query logging on abeaconsearch.com</h3>
+      <p>
+        The operator archives submitted search, image and answer queries, including Tor searches
+        sent through these endpoints, to review search quality. Successful requests include
+        searches with no matches. The archive contains the full query, time and endpoint.
+        It does not add your IP address, cookies or device details. Query text can identify you.
+        Avoid entering private or sensitive information.
+      </p>
+      <p>
+        Cloudflare buffers encrypted records until delivery or expiry after seven days.
+        The operator can decrypt them on a Windows PC. The local sync removes records older
+        than 30 days when it runs. Clearing or disabling browser history does not delete these records.
       </p>
       <h3>On this device</h3>
       <ul>

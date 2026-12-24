@@ -221,7 +221,7 @@ export const CLIENT_SETTINGS: SettingDefinition[] = [
     id: 'saveSearchHistory',
     section: 'privacy',
     label: 'Save search history',
-    description: 'Keep a local record of your recent queries, stored only in this browser.',
+    description: 'Save recent queries in this browser. This setting does not control operator logging.',
     type: 'toggle',
     scope: 'client',
     defaultValue: true,

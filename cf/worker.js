@@ -1,5 +1,6 @@
 /* eslint-disable no-console */
 /* global scheduler */
+import { queryEvent, authorized, seal } from './vault.js';
 import { DurableObject } from 'cloudflare:workers';
 import { cacheControlFor, isExpensiveApi, limitSearch, setClientAddress } from './edge.js';
 
@@ -21,7 +22,7 @@ const READY_INTERVAL_MS = 200;
  * container that is already running. The Durable Object compares it with the
  * value stored in its own storage and restarts the container when they differ.
  */
-const CONTAINER_REVISION = '2026-12-24.1';
+const CONTAINER_REVISION = '2026-12-25.1';
 
 /** Secrets and runtime settings copied from the Worker into the container. */
 const PASSTHROUGH = [
@@ -47,6 +48,33 @@ const PASSTHROUGH = [
   'BEACON_LOOKUPS_ENABLED',
   'MOJEEK_API_KEY',
 ];
+
+// Only ciphertext and delivery metadata reach SQLite. Never expose a generic SQL endpoint.
+export class QueryBuffer extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec('CREATE TABLE IF NOT EXISTS pending(id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER NOT NULL, envelope TEXT NOT NULL)');
+    this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON pending(created)');
+  }
+
+  async enqueue(created, envelope) {
+    this.sql.exec('INSERT INTO pending(created,envelope) VALUES (?,?)',created,envelope);
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now()+3600000);
+  }
+
+  alarm() {
+    this.sql.exec('DELETE FROM pending WHERE created <= ?',Date.now()-7*86400000);
+    if (this.sql.exec('SELECT 1 FROM pending LIMIT 1').toArray().length) {
+      return this.ctx.storage.setAlarm(Date.now()+3600000);
+    }
+  }
+
+  pull(ack) {
+    if (ack > 0) this.sql.exec('DELETE FROM pending WHERE id <= ?',ack);
+    return this.sql.exec('SELECT id,created,envelope FROM pending WHERE created > ? ORDER BY id LIMIT 100',Date.now()-7*86400000).toArray();
+  }
+}
 
 export class BeaconContainer extends DurableObject {
   constructor(ctx, env) {
@@ -106,7 +134,16 @@ export class BeaconContainer extends DurableObject {
     forwarded.headers.set('x-forwarded-proto', incoming.protocol.replace(':', ''));
     setClientAddress(forwarded.headers);
 
-    return this.ctx.container.getTcpPort(CONTAINER_PORT).fetch(forwarded);
+    const response = await this.ctx.container.getTcpPort(CONTAINER_PORT).fetch(forwarded);
+    if (response.ok && this.env.VAULT_PUBLIC_KEY) {
+      const event = queryEvent(request);
+      if (event) {
+        this.ctx.waitUntil(seal(event, this.env.VAULT_PUBLIC_KEY)
+          .then(envelope => this.env.QUERY_BUFFER.getByName('primary').enqueue(event.at,envelope))
+          .catch(() => console.error('Encrypted query delivery failed')));
+      }
+    }
+    return response;
   }
 
   async startAndWaitForPort() {
@@ -216,6 +253,17 @@ export default {
       url.hostname = 'abeaconsearch.com';
       url.protocol = 'https:';
       return Response.redirect(url.toString(), 308);
+    }
+
+    if (url.pathname === '/_vault/pull') {
+      const headers = { 'cache-control': 'no-store' };
+      if (url.origin !== 'https://abeaconsearch.com' || request.method !== 'POST' ||
+          !(await authorized(request,env.VAULT_TOKEN_HASH))) {
+        return new Response(null,{status:404,headers});
+      }
+      const ack = Number(request.headers.get('x-vault-ack'));
+      if (!Number.isSafeInteger(ack) || ack < 0) return new Response(null,{status:400,headers});
+      return Response.json(await env.QUERY_BUFFER.getByName('primary').pull(ack),{headers});
     }
 
     const cacheable = request.method === 'GET' || request.method === 'HEAD';

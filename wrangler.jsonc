@@ -5,7 +5,12 @@
   "compatibility_date": "2026-12-11",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  "vars": {
+  "VAULT_PUBLIC_KEY": "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAkoY+ImzdzBnJmecsfuAQMZFItgafC8sbpXEyUUHWhQIiacNWlSZ0bchKOybJPtBLJcf7EOr0uwQc3QdMY4tvT44JikJU0qZLymjH9k3chSiWYygmBlvMf160nK1pVTONjoZIdsANVpF6cYOi6dB+0AFY25JIJaO/fuuuNmKIlvDZ4ON/2RomeHmkftUrc/eybYibPmgYAAUg6VPEHgqY+RKGaGAoev11Vl8WlFUilWCNHlfKEKWM9aJWtNamGN8b/C02FVq5yiMFY39Svc5wtO0TZCTn0tjWv6ZQDRp4suB1q5XrdAPrtpajMSpy0kgb7fywjXXnk8GOlPGs3j7WHQKxpsi0UheWJfDmyw7OzRlgs+d3aQZlSqJ17NTY8tSVqh9jrAjydJCuAc/bOF91IpIkWGfRzduU0fXscAq6WDgx7UE5vyreOfE+LXDTJ7X2cQNGoiX36UHF0sU4f5DLmhK/F0+L6YjptZRxWpFQnpeOFeMpzaeyQh+5qpD99NQFAgMBAAE=",
+  "VAULT_TOKEN_HASH": "Am20TVK3nB+wDPzSPLKHzT6Js2mCdQIOXOiSeNYzphc="
+},
   "observability": {
+    "logs": {"enabled": true, "invocation_logs": false},
     "enabled": true,
   },
   "routes": [
@@ -26,6 +31,7 @@
   ],
   "durable_objects": {
     "bindings": [
+      {"name":"QUERY_BUFFER","class_name":"QueryBuffer"},
       {
         "name": "BEACON_CONTAINER",
         "class_name": "BeaconContainer",
@@ -33,6 +39,7 @@
     ],
   },
   "exports": {
+    "QueryBuffer": {"type":"durable-object","storage":"sqlite"},
     "BeaconContainer": {
       "type": "durable-object",
       "storage": "sqlite",
