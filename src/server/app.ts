@@ -174,7 +174,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const app = Fastify({
     loggerInstance: logger as FastifyBaseLogger,
     bodyLimit: config.maxBodyBytes,
-    trustProxy: true,
+    trustProxy: process.env.BEACON_TRUST_PROXY === 'true' ? (_address, hop) => hop === 0 : false,
     logController: new LogController({ disableRequestLogging: quietRequests }),
   });
 
@@ -199,6 +199,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   app.addHook('onSend', async (request, reply, payload) => {
+    if (reply.statusCode === 429) reply.header('cache-control', 'no-store');
     reply.header('x-content-type-options', 'nosniff');
     reply.header('x-frame-options', 'DENY');
     reply.header('referrer-policy', 'strict-origin-when-cross-origin');
@@ -275,6 +276,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       max: config.rateLimit.max,
       timeWindow: config.rateLimit.windowMs,
       errorResponseBuilder: (_request, context) => ({
+        statusCode: 429,
         error: 'rate_limited',
         message: `Rate limit exceeded, retry in ${Math.ceil(context.ttl / 1000)}s`,
         retryAfter: Math.ceil(context.ttl / 1000),

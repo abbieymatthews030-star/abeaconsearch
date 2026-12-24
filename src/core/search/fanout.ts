@@ -193,7 +193,9 @@ async function runBackend(
       const relevant =
         options.filter === 'off'
           ? found
-          : found.filter((hit) => webHitIsRelevant(options.query, variant, hit.title, hit.snippet));
+          : found.filter((hit) =>
+              webHitIsRelevant(options.query, variant, hit.title, hit.snippet, hit.url),
+            );
       if (relevant.length > 0) {
         for (const hit of relevant) {
           const key = new URL(hit.url);

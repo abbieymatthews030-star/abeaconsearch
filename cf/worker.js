@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 /* global scheduler */
 import { DurableObject } from 'cloudflare:workers';
-import { allowRequest, cacheControlFor, isExpensiveApi, pruneBuckets } from './edge.js';
+import { cacheControlFor, isExpensiveApi, limitSearch, setClientAddress } from './edge.js';
 
 /**
  * Cloudflare Containers front door for Beacon Search.
@@ -21,7 +21,7 @@ const READY_INTERVAL_MS = 200;
  * container that is already running. The Durable Object compares it with the
  * value stored in its own storage and restarts the container when they differ.
  */
-const CONTAINER_REVISION = '2026-12-21.2';
+const CONTAINER_REVISION = '2026-12-24.1';
 
 /** Secrets and runtime settings copied from the Worker into the container. */
 const PASSTHROUGH = [
@@ -54,6 +54,7 @@ export class BeaconContainer extends DurableObject {
     this.starting = undefined;
     this.monitoring = undefined;
     this.rates = new Map();
+    this.bursts = new Map();
 
     void ctx.blockConcurrencyWhile(async () => {
       const container = ctx.container;
@@ -103,9 +104,7 @@ export class BeaconContainer extends DurableObject {
     forwarded.headers.delete('host');
     forwarded.headers.set('x-forwarded-host', incoming.host);
     forwarded.headers.set('x-forwarded-proto', incoming.protocol.replace(':', ''));
-    if (!forwarded.headers.has('x-forwarded-for')) {
-      forwarded.headers.set('x-forwarded-for', request.headers.get('cf-connecting-ip') ?? '');
-    }
+    setClientAddress(forwarded.headers);
 
     return this.ctx.container.getTcpPort(CONTAINER_PORT).fetch(forwarded);
   }
@@ -150,8 +149,7 @@ export class BeaconContainer extends DurableObject {
     if (!isExpensiveApi(url.pathname)) return null;
     const ip = request.headers.get('cf-connecting-ip') || 'unknown';
     const now = Date.now();
-    pruneBuckets(this.rates, now);
-    const decision = allowRequest(this.rates, ip, now);
+    const decision = limitSearch(this.rates, this.bursts, ip, now);
     if (decision.ok) return null;
     return Response.json(
       {
@@ -172,6 +170,7 @@ export class BeaconContainer extends DurableObject {
     const env = {
       PORT: String(CONTAINER_PORT),
       BEACON_PORT: String(CONTAINER_PORT),
+      BEACON_TRUST_PROXY: 'true',
       BEACON_HOST: '0.0.0.0',
       BEACON_DATA_DIR: '/tmp/beacon-data',
       BEACON_WEB_DIR: '/app/web/dist',

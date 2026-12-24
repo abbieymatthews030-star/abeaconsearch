@@ -216,6 +216,22 @@ function reorderedName(plain: string): string | null {
   return next.toLowerCase() === plain.toLowerCase() ? null : next;
 }
 
+// Remove only a leading request for access. Keep the subject, identifiers and dates intact.
+function lookupSubject(plain: string): string | null {
+  const subject = plain
+    .replace(
+      /^(?:(?:where|how) (?:can|could|do) I (?:find|download|get|see|access|listen to)|where can I read|can I download|(?:does|can) anyone (?:have|point me to|know how to)|which (?:archive|library) (?:has|holds)|is there(?: a way to)?)\s+/i,
+      '',
+    );
+  if (subject === plain) return null;
+  const focused = subject
+    .replace(/^(?:a (?:scan|digitised copy|copy) of )?(?:the |an? )?/i, '')
+    .replace(/[?!]+$/, '')
+    .trim();
+  const terms = focused.split(/\s+/).filter((term) => !isFunctionWord(term));
+  return terms.length >= 3 ? focused : null;
+}
+
 function questionCore(plain: string): string | null {
   const stripped = plain
     .replace(
@@ -310,8 +326,11 @@ export function queryVariants(
     push(`"${plain}"`);
     push(plain);
   } else {
+    // Single-attempt archive providers only see the first variant.
+    const subject = lookupSubject(plain);
+    if (subject) push(subject);
     push(plain);
-    const expansion = intentExpansion(plain, intent);
+    const expansion = subject ? null : intentExpansion(plain, intent);
     if (expansion) push(expansion);
     if (plain.split(/\s+/).length > 1) push(`"${plain}"`);
     const spelled = spellingVariant(plain);

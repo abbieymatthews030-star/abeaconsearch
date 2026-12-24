@@ -26,3 +26,12 @@ describe('search relevance', () => {
     expect(close).toBeGreaterThan(scattered);
   });
 });
+
+it('accepts a manufacturer directory only with a matching model in the title', () => {
+  const q = 'pinout for a DEC LK201 keyboard';
+  const matches = (url: string, title = 'LK201 Interface') =>
+    webHitIsRelevant(q, q, title, 'Keyboard connector pinout', url);
+  expect(matches('https://example.org/DEC/lk201.html')).toBe(true);
+  expect(matches('https://example.org/docs/?q=DEC')).toBe(false);
+  expect(matches('https://example.org/DEC/lk201.html', 'LK202 Interface')).toBe(false);
+});

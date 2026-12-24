@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { WebSearchProvider } from '../answer/providers/web-search.js';
+import { queryVariants } from './intent.js';
 import { fanOutWebSearch, type WebBackend } from './fanout.js';
 import { providerError, resetProviderRuntime, runResilient } from './provider-runtime.js';
 
@@ -218,4 +219,37 @@ describe('fanOutWebSearch', () => {
     expect(result.attempts.find((item) => item.id === 'blocked')?.status).toBe('failed');
     expect(result.attempts.find((item) => item.id === 'limited')?.status).toBe('rate_limited');
   });
+});
+
+it('finds requested documents in a single archive call without accepting another model', async () => {
+  const result = await fanOutWebSearch({
+    query: 'Does anyone have a scan of the Microbee 32IC service manual?',
+    intent: 'question',
+    limit: 5,
+    filter: 'strict',
+    backends: [
+      backend(
+        'archive-test',
+        async () => [
+          { title: 'Microbee 32IC service manual', url: 'https://example.org/a' },
+          { title: 'Microbee 32ICX service manual', url: 'https://example.org/b' },
+        ],
+        'longtail',
+      ),
+    ],
+  });
+  expect(result.queriesTried).toEqual(['Microbee 32IC service manual']);
+  expect(result.results.map((hit) => hit.url)).toEqual(['https://example.org/a']);
+});
+
+it('retains meaningful actions, literal phrases and the original fallback', () => {
+  const action = 'How do I read a vintage disk with a USB drive';
+  expect(queryVariants(action, 'question')[0]).toBe(action);
+  const quoted = 'Where can I find "DEC LK201 keyboard"';
+  expect(queryVariants(quoted, 'question')[0]).toContain('Where can I find');
+  const request = 'Where can I find the DEC LK201 keyboard pinout';
+  expect(queryVariants(request, 'question').slice(0, 2)).toEqual([
+    'DEC LK201 keyboard pinout',
+    request,
+  ]);
 });

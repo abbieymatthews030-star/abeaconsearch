@@ -200,12 +200,28 @@ describe('HTTP API', () => {
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['x-frame-options']).toBe('DENY');
     expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
-    expect(res.headers['strict-transport-security']).toContain('max-age=');
+    expect(res.headers['strict-transport-security']).toBeUndefined();
     const csp = String(res.headers['content-security-policy']);
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("object-src 'none'");
     expect(csp).not.toContain('fonts.googleapis.com');
+  });
+
+  it('uses HTTPS and the nearest address behind the trusted proxy', async () => {
+    vi.stubEnv('BEACON_TRUST_PROXY', 'true');
+    const config = loadConfig({ dataDir: dir, logLevel: 'silent' });
+    const proxied = await buildApp({ config }).finally(() => vi.unstubAllEnvs());
+    try {
+      const res = await proxied.inject({
+        url: '/api/query?q=What%20is%20my%20IP%20address&web=off',
+        headers: { 'x-forwarded-proto': 'https', 'x-forwarded-for': '192.0.2.2, 203.0.113.7' },
+      });
+      expect(res.headers['strict-transport-security']).toContain('max-age=');
+      expect(res.json().primary.clientIp).toBe('203.0.113.7');
+    } finally {
+      await proxied.close();
+    }
   });
 
   it('never reflects arbitrary or opaque origins through CORS', async () => {
@@ -370,9 +386,9 @@ describe('HTTP API', () => {
       url: '/api/query?q=report&web=off&dateFrom=12-01-2026&region=Great-Britain',
     });
     expect(res.statusCode).toBe(400);
-    expect(res.json().issues.some((issue: { path: string[] }) => issue.path.includes('dateFrom'))).toBe(
-      true,
-    );
+    expect(
+      res.json().issues.some((issue: { path: string[] }) => issue.path.includes('dateFrom')),
+    ).toBe(true);
   });
 
   it('weaves an answer from the local index and cites its sources', async () => {
@@ -639,11 +655,32 @@ describe('HTTP API', () => {
     });
   });
 
+  it('limits direct clients across changes of forwarding headers', async () => {
+    const config = loadConfig({
+      dataDir: dir,
+      logLevel: 'silent',
+      rateLimit: { max: 1, windowMs: 60000 },
+    });
+    const limited = await buildApp({ config });
+    try {
+      const get = (ip: string) =>
+        limited.inject({ url: '/api/stats', headers: { 'x-forwarded-for': ip } });
+      expect((await get('192.0.2.1')).statusCode).toBe(200);
+      const denied = await get('192.0.2.2');
+      expect(denied.statusCode).toBe(429);
+      expect(denied.headers['retry-after']).toBeDefined();
+      expect(denied.headers['cache-control']).toBe('no-store');
+    } finally {
+      await limited.close();
+    }
+  });
+
   it('answers caller-network intent with request context and explicit limits', async () => {
     const res = await app.inject({
       method: 'GET',
       url: '/api/query?q=What%20is%20my%20IP%20address&web=off',
-      headers: { 'x-forwarded-for': '203.0.113.7' },
+      remoteAddress: '203.0.113.7',
+      headers: { 'x-forwarded-for': '198.51.100.4' },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({

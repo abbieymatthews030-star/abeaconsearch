@@ -82,6 +82,8 @@ function tokenHit(
 
 function tokenMatch(term: string, hayTokens: string[]): number {
   if (hayTokens.includes(term)) return 1;
+  // A neighbouring year or model number is a different record.
+  if (/\d/.test(term)) return 0;
   for (const candidate of hayTokens) {
     if (
       term.length >= 3 &&
@@ -224,6 +226,7 @@ export function webHitIsRelevant(
   variant: string,
   title: string,
   snippet: string | undefined,
+  url?: string,
 ): boolean {
   const hay = `${title} ${snippet ?? ''}`.toLowerCase();
   const hayTokens = tokenize(hay);
@@ -239,7 +242,22 @@ export function webHitIsRelevant(
   const same =
     originalTokens.length === variantTokens.length &&
     originalTokens.every((term, i) => term === variantTokens[i]);
-  return !same && covers(variantTokens) >= 1;
+  if (!same && covers(variantTokens) >= 1) return true;
+
+  // Technical manuals often put the manufacturer in a directory (e.g.
+  // /DEC/lk201.html). Require the model in the title and every other
+  // term in the visible text. Never use query strings as evidence.
+  if (!url || variantTokens.length < 4 || /["“”]/.test(original)) return false;
+  const titleTokens = tokenize(title);
+  const model = variantTokens.some(
+    (term) => /[a-z]/.test(term) && /[0-9]/.test(term) && titleTokens.includes(term),
+  );
+  if (!model) return false;
+  const missing = variantTokens.filter((term) => !tokenMatch(term, hayTokens));
+  const acronym = missing[0];
+  if (missing.length !== 1 || !acronym || !/^[a-z]{2,5}$/.test(acronym)) return false;
+  if (!variant.split(/\s+/).includes(acronym.toUpperCase())) return false;
+  return new URL(url).pathname.toLowerCase().split('/').includes(acronym);
 }
 
 export function titleKey(title: string): string {

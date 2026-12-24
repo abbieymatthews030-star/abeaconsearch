@@ -44,6 +44,7 @@ export function cacheControlFor(pathname) {
 export function isExpensiveApi(pathname) {
   const path = normalizePath(pathname);
   return (
+    path === '/api/tor/browse' ||
     path === '/api/query' ||
     path === '/api/answer' ||
     path === '/api/search' ||
@@ -76,4 +77,29 @@ export function pruneBuckets(buckets, now, windowMs = SEARCH_WINDOW_MS, maxSize 
   for (const [key, value] of buckets) {
     if (now - value.windowStart >= windowMs) buckets.delete(key);
   }
+}
+
+/** Insertion order is window order because active entries never slide. */
+function checkWindow(buckets, ip, now, limit, windowMs) {
+  const current = buckets.get(ip);
+  if (current && now - current.windowStart >= windowMs) buckets.delete(ip);
+  if (!buckets.has(ip) && buckets.size >= 10000) {
+    const [oldest, bucket] = buckets.entries().next().value;
+    const wait = bucket.windowStart + windowMs - now;
+    if (wait > 0) return { ok: false, retryAfter: Math.ceil(wait / 1000) };
+    buckets.delete(oldest);
+  }
+  return allowRequest(buckets, ip, now, limit, windowMs);
+}
+
+export function limitSearch(minute, burst, ip, now) {
+  const short = checkWindow(burst, ip, now, 10, 10000);
+  return short.ok ? checkWindow(minute, ip, now, SEARCH_LIMIT, SEARCH_WINDOW_MS) : short;
+}
+
+export function setClientAddress(headers) {
+  const ip = headers.get('cf-connecting-ip');
+  headers.delete('forwarded');
+  headers.delete('x-forwarded-for');
+  if (ip) headers.set('x-forwarded-for', ip);
 }
