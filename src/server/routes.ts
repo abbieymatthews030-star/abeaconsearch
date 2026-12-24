@@ -371,11 +371,21 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
     // --- Images ---------------------------------------------------------------
     // Keyless fan-out to Wikimedia Commons + Openverse. Thumbnails are proxied
     // below so the browser never talks to the image hosts directly.
+    const pixels = z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional();
     const imageQuerySchema = z.object({
       q: z.string().trim().min(1).max(256),
       limit: z.coerce.number().int().min(1).max(60).default(24),
       offset: z.coerce.number().int().min(0).max(1_000).default(0),
-    });
+      license: z.enum(['by', 'by-sa', 'by-nd', 'by-nc', 'by-nc-sa', 'by-nc-nd', 'cc0', 'pdm']).optional(),
+      creator: z.string().trim().min(1).max(80).optional(),
+      usageRights: z.enum(['commercial', 'modify', 'commercial-modify', 'public-domain']).optional(),
+      minWidth: pixels,
+      maxWidth: pixels,
+      minHeight: pixels,
+      maxHeight: pixels,
+      safeSearch: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
+    }).refine((q) => (q.minWidth ?? 1) <= (q.maxWidth ?? Infinity) &&
+      (q.minHeight ?? 1) <= (q.maxHeight ?? Infinity), 'Invalid image dimension range');
 
     app.get('/images', async (request, reply) => {
       const query = imageQuerySchema.parse(request.query);
@@ -391,10 +401,9 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       request.raw.on('close', onClose);
       try {
         const result = await searchImages(query.q, {
-          limit: query.limit,
-          offset: query.offset,
+          ...query,
           timeoutMs: config.images.timeoutMs,
-          safeSearch: config.answer.safeSearch,
+          defaultSafeSearch: config.answer.safeSearch,
           signal: controller.signal,
         });
         const ms = roundMs(startedAt);

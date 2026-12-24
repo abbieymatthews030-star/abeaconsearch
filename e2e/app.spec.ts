@@ -146,6 +146,7 @@ test('the Images tab renders proxied thumbnails and credits the source', async (
           width: 640,
           height: 480,
           license: 'CC BY-SA 4.0',
+          creator: 'Alice',
         },
       ],
       providers: [
@@ -165,12 +166,95 @@ test('the Images tab renders proxied thumbnails and credits the source', async (
   await page.goto('/images');
   await expect(page).toHaveTitle('Images · Beacon Search');
   await page.getByLabel('Search images').fill('beacon');
+  await page.getByText('Image filters', {exact:true}).click();
+  await page.getByLabel('Creator').fill('Alice');
+  await page.getByLabel('Min width (px)').fill('640');
+  const request = page.waitForRequest(req => req.url().includes('/api/images?'));
   await page.locator('.images__form').getByRole('button', { name: 'Search' }).click();
 
   const item = page.getByRole('listitem').filter({ hasText: 'Beacon at dusk' });
   await expect(item).toBeVisible();
+  const params = new URL((await request).url()).searchParams;
+  expect(params.get('creator')).toBe('Alice');
+  expect(params.get('minWidth')).toBe('640');
+  await expect(item).toContainText('Alice');
+  await expect(item).toContainText('640 &times; 480'.replace('&times;', '\u00d7'));
   await expect(item.locator('img')).toHaveAttribute('src', /\/api\/images\/proxy\?url=/);
   await expect(item).toContainText('Wikimedia Commons · CC BY-SA 4.0');
+});
+
+test('reset filters preserves the image query and applies defaults on resubmit', async ({ page }) => {
+  const requests: URLSearchParams[] = [];
+  await page.route('**/api/images?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(params);
+    return fulfillJson(route, {
+      query: params.get('q'), limit: 30, offset: 0, total: 0, tookMs: 1,
+      totalRelation: params.has('creator') ? 'exact' : 'estimate', hits: [], providers: [],
+    });
+  });
+  await page.goto('/images');
+  const form = page.locator('.images__form');
+  const query = form.getByLabel('Search images');
+  const search = form.getByRole('button', { name: 'Search' });
+  await query.fill('coastal beacon');
+  await form.getByText('Image filters', { exact: true }).click();
+  const filters = {
+    license: 'by', usageRights: 'commercial', safeSearch: 'true', creator: 'Alice',
+    minWidth: '640', maxWidth: '1280', minHeight: '480', maxHeight: '960',
+  };
+  for (const [name, value] of Object.entries(filters)) {
+    const control = form.locator('[name="' + name + '"]');
+    if (['license', 'usageRights', 'safeSearch'].includes(name)) await control.selectOption(value);
+    else await control.fill(value);
+  }
+  await search.click();
+  await expect(page.locator('.images__meta')).toBeVisible();
+  expect(Object.fromEntries(requests[0]!)).toEqual({ q: 'coastal beacon', limit: '30', ...filters });
+  await form.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(query).toHaveValue('coastal beacon');
+  for (const name of Object.keys(filters)) {
+    await expect(form.locator('[name="' + name + '"]')).toHaveValue('');
+  }
+  expect(requests).toHaveLength(1);
+  await search.click();
+  await expect.poll(() => requests.length).toBe(2);
+  expect(Object.fromEntries(requests[1]!)).toEqual({ q: 'coastal beacon', limit: '30' });
+});
+
+test('image paging uses submitted filters and resets on a new search', async ({ page }) => {
+  const requests: URLSearchParams[] = [];
+  await page.route('**/api/images?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(params);
+    const offset = Number(params.get('offset'));
+    return fulfillJson(route, {
+      query: 'beacon', limit: 30, offset, total: 31, totalRelation: 'lower-bound',
+      nextOffset: offset ? undefined : 30, providers: [], tookMs: 1,
+      hits: Array.from({ length: offset ? 1 : 30 }, (_, i) => ({
+        id: String(offset + i), title: 'Image ' + (offset + i), provider: 'openverse',
+        pageUrl: 'https://example.org/' + (offset + i),
+        thumbnail: 'https://api.openverse.org/' + (offset + i),
+      })),
+    });
+  });
+  await page.route('**/api/images/proxy?*', route => route.fulfill({ status: 204 }));
+  await page.goto('/images');
+  await page.getByLabel('Search images').fill('beacon');
+  await page.getByText('Image filters', { exact: true }).click();
+  await page.getByLabel('Creator').fill('Alice');
+  const search = page.locator('.images__form').getByRole('button', { name: 'Search' });
+  await search.click();
+  await expect(page.locator('.images__meta')).toContainText('at least 31');
+  await page.getByLabel('Creator').fill('Bob');
+  await page.getByRole('button', { name: 'Load more images' }).click();
+  await expect(page.locator('.images__item')).toHaveCount(31);
+  expect(requests[1]?.get('offset')).toBe('30');
+  expect(requests[1]?.get('creator')).toBe('Alice');
+  await search.click();
+  await expect(page.locator('.images__item')).toHaveCount(30);
+  expect(requests[2]?.has('offset')).toBe(false);
+  expect(requests[2]?.get('creator')).toBe('Bob');
 });
 
 test('the search button fits beside the input at narrow and wide sizes', async ({ page }) => {

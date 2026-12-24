@@ -283,6 +283,28 @@ and the license/creator when the provider reports one.
 curl 'http://localhost:7700/api/images?q=beacon&limit=24'
 ```
 
+Open **Image filters** and press **Search** to apply or reapply after a reset.
+For example, `/api/images?q=beacon&license=by-sa&minWidth=640&usageRights=commercial`.
+All supplied criteria must match. Missing metadata cannot satisfy a filter.
+
+| Optional parameter | Meaning |
+| --- | --- |
+| `license` | Exact family across versions. Use `by`, `by-sa`, `by-nd`, `by-nc`, `by-nc-sa`, `by-nc-nd`, `cc0` or `pdm`. |
+| `creator` | Case-insensitive substring, 1 to 80 characters. |
+| `usageRights` | `commercial` excludes NC, `modify` excludes ND, `commercial-modify` excludes both, and `public-domain` accepts only public domain or CC0. Only recognized labels qualify. Check conditions and attribution at the source. |
+| `minWidth`, `maxWidth`, `minHeight`, `maxHeight` | Inclusive positive integer bounds on original pixels. Inverted ranges return HTTP 400. |
+| `safeSearch` | Omit for the server default (normally excludes flagged mature hits but allows unrated images). Explicit `true` requires Openverse to report mature=false and skips unrated Commons. Explicit `false` requests mature results too, overriding the default. Ratings can be wrong. |
+
+Metadata filters and strict safety scan up to three pages per active source
+(50 Commons or 20 Openverse candidates per page) under one timeout. Each
+request repeats this window, interleaves and deduplicates matches, then applies
+the zero-based `offset` and `limit`. `total` counts unique matches across the window.
+`totalRelation` is `exact` on exhaustion or `lower-bound` when capped or a source
+fails. Follow `nextOffset` only when present to see more known matches. Results
+can shift if providers change between requests. Without these filters, including
+SafeSearch off alone, `totalRelation` is `estimate` and the legacy offset applies
+per source (Openverse rounds down to its page boundary).
+
 The web UI renders the grid in the **Images** tab. Thumbnails are fetched by the
 server and proxied through `GET /api/images/proxy?url=…`: only `https` URLs on
 `thumb.wikimedia.org`, `upload.wikimedia.org` and `api.openverse.org` are

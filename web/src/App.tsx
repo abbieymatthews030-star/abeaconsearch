@@ -1997,6 +1997,8 @@ function ImagesView({
   region: unknown;
 }): JSX.Element {
   const [input, setInput] = useState(query);
+  const submitted = useRef(new URLSearchParams());
+  const filterForm = useRef<HTMLFormElement>(null);
   const [data, setData] = useState<ImageSearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2005,10 +2007,20 @@ function ImagesView({
   const controllerRef = useRef<AbortController | null>(null);
 
   const run = useCallback(
-    (raw: string) => {
+    (raw: string, previous?: ImageSearchResponse) => {
       const q = raw.trim();
       onQuery(q);
       lastRequested.current = q;
+      const filters = new URLSearchParams();
+      if (previous) {
+        submitted.current.forEach((value, key) => filters.set(key, value));
+        filters.set('offset', String(previous.nextOffset));
+      } else if (filterForm.current) {
+        submitted.current = filters;
+        new FormData(filterForm.current).forEach((value, key) => {
+          if (typeof value === 'string' && value.trim()) filters.set(key, value.trim());
+        });
+      }
       if (typeof window !== 'undefined') {
         window.history.replaceState(
           { tab: 'images' },
@@ -2028,10 +2040,19 @@ function ImagesView({
       const controller = new AbortController();
       controllerRef.current = controller;
       setLoading(true);
+      if (!previous) setData(null);
       api
-        .images(q, 30, controller.signal)
+        .images(q, 30, controller.signal, filters)
         .then((res) => {
-          if (requestRef.current === id) setData(res);
+          if (requestRef.current !== id) return;
+          if (!previous) return setData(res);
+          if (res.providers.some((provider, i) => provider.status !== previous.providers[i]?.status)) {
+            setError('Image sources changed. Search again to refresh results.');
+            return;
+          }
+          const extra = res.hits.filter(hit => !previous.hits.some(old =>
+            old.id === hit.id || (old.pageUrl === hit.pageUrl && old.thumbnail === hit.thumbnail)));
+          setData({ ...res, hits: [...previous.hits, ...extra] });
         })
         .catch((err: unknown) => {
           if (requestRef.current !== id || controller.signal.aborted) return;
@@ -2080,6 +2101,7 @@ function ImagesView({
   return (
     <section className="images">
       <form
+        ref={filterForm}
         className="images__form"
         role="search"
         onSubmit={(event) => {
@@ -2102,11 +2124,47 @@ function ImagesView({
         <button type="submit" className="btn" disabled={!input.trim() || loading}>
           <SearchButtonContent loading={loading} />
         </button>
+        <details className="images__filters">
+          <summary>Image filters</summary>
+          <div>
+            <label>License
+              <select name="license">
+                <option value="">Any license</option>
+                {['by', 'by-sa', 'by-nd', 'by-nc', 'by-nc-sa', 'by-nc-nd'].map((code) =>
+                  <option key={code} value={code}>CC {code.toUpperCase()}</option>)}
+                <option value="cc0">CC0</option>
+                <option value="pdm">Public domain</option>
+              </select>
+            </label>
+            <label>Creator<input name="creator" maxLength={80} /></label>
+            <label>Usage rights
+              <select name="usageRights">
+                <option value="">Any rights</option>
+                <option value="commercial">Commercial use</option>
+                <option value="modify">Modifications</option>
+                <option value="commercial-modify">Commercial modifications</option>
+                <option value="public-domain">Public domain or CC0</option>
+              </select>
+            </label>
+            <label>SafeSearch
+              <select name="safeSearch">
+                <option value="">Server default</option>
+                <option value="true">Strict (rated only)</option>
+                <option value="false">Off</option>
+              </select>
+            </label>
+            {(['minWidth', 'maxWidth', 'minHeight', 'maxHeight'] as const).map((key, i) =>
+              <label key={key}>{['Min width', 'Max width', 'Min height', 'Max height'][i]} (px)
+                <input name={key} type="number" min="1" step="1" />
+              </label>)}
+            <button type="reset" className="btn">Reset filters</button>
+          </div>
+          <small>Press Search to apply. Strict excludes unrated images, including Wikimedia Commons.</small>
+        </details>
       </form>
 
       <p className="images__hint">
-        Openly licensed images from Wikimedia Commons and Openverse. Thumbnails are proxied by
-        this instance; full images open at the source.
+        Images from Wikimedia Commons and Openverse. Check license terms and attribution at the source before reuse.
       </p>
 
       {error && (
@@ -2121,10 +2179,14 @@ function ImagesView({
         </p>
       )}
 
-      {!loading && data && (
+      {data && (
         <>
           <p className="images__meta" aria-live="polite">
-            {data.hits.length === 0
+            {data.totalRelation === 'lower-bound'
+              ? data.hits.length ? `Showing ${data.hits.length} of at least ${data.total} images` : 'No matches in the results checked'
+              : data.totalRelation === 'exact'
+              ? `Showing ${data.hits.length} of ${data.total} images`
+              : data.hits.length === 0
               ? 'No images found'
               : `≈ ${formatCount(data.total, region)} images`}{' '}
             · {data.tookMs} ms
@@ -2151,7 +2213,10 @@ function ImagesView({
                   </a>
                   <span className="images__source">
                     {hit.provider === 'wikimedia' ? 'Wikimedia Commons' : 'Openverse'}
-                    {hit.license ? ` · ${hit.license}` : ''}
+                    {' · '}{hit.license || 'License unknown'}
+                  </span>
+                  <span className="images__source">
+                    {hit.creator || 'Creator unknown'} &middot; {hit.width ?? '?'} &times; {hit.height ?? '?'} px
                   </span>
                 </li>
               ))}
@@ -2159,9 +2224,17 @@ function ImagesView({
           ) : (
             <div className="empty">
               <Beacon size={96} />
-              <strong>No images found</strong>
+              <strong>{data.totalRelation === 'lower-bound' ? 'Search incomplete' : 'No images found'}</strong>
               <span>Try a shorter or different query.</span>
             </div>
+          )}
+          {data.nextOffset !== undefined && (
+            <button className="btn" disabled={loading} onClick={() => run(data.query, data)}>
+              Load more images
+            </button>
+          )}
+          {data.totalRelation === 'lower-bound' && (
+            <p role="status">Only part of the search was checked. More matches may exist.</p>
           )}
         </>
       )}

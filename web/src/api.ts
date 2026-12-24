@@ -368,8 +368,9 @@ export const api = {
     if (limit !== undefined) qs.set('limit', String(limit));
     return request<SuggestResponse>(`/api/suggest?${qs.toString()}`, { signal });
   },
-  images(q: string, limit: number, signal?: AbortSignal): Promise<ImageSearchResponse> {
+  images(q: string, limit: number, signal?: AbortSignal, filters?: URLSearchParams): Promise<ImageSearchResponse> {
     const qs = new URLSearchParams({ q, limit: String(limit) });
+    filters?.forEach((value, key) => qs.set(key, value));
     return request<ImageSearchResponse>(`/api/images?${qs.toString()}`, { signal }, 30_000);
   },
   stats(): Promise<IndexStats> {

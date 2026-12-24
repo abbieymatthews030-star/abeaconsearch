@@ -30,16 +30,29 @@ export interface ImageSearchResponse {
   limit: number;
   offset: number;
   total: number;
+  totalRelation: 'estimate' | 'exact' | 'lower-bound';
+  nextOffset?: number;
   tookMs: number;
   hits: ImageHit[];
   providers: ImageProviderStatus[];
 }
 
-export interface ImageSearchOptions {
+export interface ImageFilters {
+  license?: string;
+  creator?: string;
+  usageRights?: 'commercial' | 'modify' | 'commercial-modify' | 'public-domain';
+  minWidth?: number;
+  minHeight?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  safeSearch?: boolean;
+}
+
+export interface ImageSearchOptions extends ImageFilters {
   limit: number;
   offset?: number;
   timeoutMs?: number;
-  safeSearch?: boolean;
+  defaultSafeSearch?: boolean;
   fetchImpl?: typeof fetch;
   userAgent?: string;
   signal?: AbortSignal;
@@ -76,7 +89,7 @@ function clampLimit(limit: number, max: number): number {
 }
 
 function stripHtml(value: string | undefined): string | undefined {
-  if (!value) return undefined;
+  if (typeof value !== 'string' || !value) return undefined;
   const text = value
     .replace(/<[^>]*>/g, ' ')
     .replace(/&amp;/g, '&')
@@ -93,9 +106,42 @@ function truncate(value: string, max = 200): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
+// Match whole license families only. A prefix match on BY would also accept BY-NC.
+function licenseFamily(label?: string): string | undefined {
+  const name = label?.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!name) return;
+  if (/^(public domain|pdm|cc0)( 1\.0)?$/.test(name)) return name.startsWith('cc0') ? 'cc0' : 'pdm';
+  return /^(?:cc )?(by(?:-nc)?(?:-sa|-nd)?)(?: (?:1\.0|2\.[05]|3\.0|4\.0))?$/.exec(name)?.[1];
+}
+
+function inRange(value?: number, min?: number, max?: number): boolean {
+  if (min === undefined && max === undefined) return true;
+  return value !== undefined && Number.isSafeInteger(value) && value >= (min ?? 1) && value <= (max ?? Infinity);
+}
+
+function matches(hit: ImageHit, filters: ImageFilters): boolean {
+  if (!inRange(hit.width, filters.minWidth, filters.maxWidth) ||
+      !inRange(hit.height, filters.minHeight, filters.maxHeight)) return false;
+  if (filters.creator && (!hit.creator || /^(unknown( author| creator)?|anonymous|n\/a)$/i.test(hit.creator) ||
+      !hit.creator.toLowerCase().includes(filters.creator.toLowerCase()))) return false;
+  if (!filters.license && !filters.usageRights) return true;
+  const family = licenseFamily(hit.license);
+  if (!family) return false;
+  if (filters.license && family !== filters.license) return false;
+  if (!filters.usageRights || family === 'cc0' || family === 'pdm') return true;
+  switch (filters.usageRights) {
+    case 'public-domain': return false;
+    case 'commercial': return !family.includes('-nc');
+    case 'modify': return !family.includes('-nd');
+    case 'commercial-modify': return !family.includes('-nc') && !family.includes('-nd');
+  }
+}
+
 interface ProviderResult {
   hits: ImageHit[];
   total: number;
+  next?: number;
+  failure?: unknown;
 }
 
 async function fetchJson(
@@ -156,11 +202,14 @@ async function searchWikimedia(
   url.searchParams.set('iiurlwidth', '640');
 
   const data = (await fetchJson(url, options)) as {
+    continue?: { gsroffset?: number };
+    error?: { code?: string };
     query?: {
       searchinfo?: { totalhits?: number };
       pages?: WikimediaPage[] | Record<string, WikimediaPage>;
     };
   };
+  if (data.error) throw new Error(data.error.code ?? 'Commons search failed');
   const rawPages = data.query?.pages;
   const pages: WikimediaPage[] = Array.isArray(rawPages)
     ? rawPages
@@ -179,10 +228,10 @@ async function searchWikimedia(
     if (!thumbnail) continue;
     const title = truncate((page.title ?? 'Untitled').replace(/^File:/i, ''));
     const meta = info.extmetadata ?? {};
-    const license = meta.LicenseShortName?.value;
+    const license = stripHtml(meta.LicenseShortName?.value);
     const creator = stripHtml(meta.Artist?.value);
     hits.push({
-      id: page.pageid ? `wikimedia:${page.pageid}` : `wikimedia:${title}`,
+      id: page.pageid ? `wikimedia:${page.pageid}` : `wikimedia:${thumbnail}`,
       title,
       pageUrl: info.descriptionurl ?? info.url ?? `https://commons.wikimedia.org/wiki/${encodeURIComponent(page.title ?? '')}`,
       thumbnail,
@@ -193,7 +242,14 @@ async function searchWikimedia(
       ...(creator ? { creator: truncate(creator, 80) } : {}),
     });
   }
-  return { hits, total: data.query?.searchinfo?.totalhits ?? hits.length };
+  const total = data.query?.searchinfo?.totalhits;
+  const end = (options.offset ?? 0) + limit;
+  const more = total === undefined ? pages.length >= limit : end < total;
+  return {
+    hits: hits.filter((hit) => matches(hit, options)),
+    total: total ?? hits.length,
+    next: data.continue?.gsroffset ?? (more ? end : undefined),
+  };
 }
 
 interface OpenverseResult {
@@ -211,10 +267,11 @@ interface OpenverseResult {
 }
 
 function openverseLicense(result: OpenverseResult): string | undefined {
-  const license = result.license?.toLowerCase();
+  const license = stripHtml(result.license)?.toLowerCase();
   if (!license) return undefined;
   if (license === 'cc0') return 'CC0';
   if (license === 'pdm') return 'Public domain';
+  if (!/^by(?:-nc)?(?:-sa|-nd)?$/.test(license)) return license;
   return `CC ${license.toUpperCase()}${result.license_version ? ` ${result.license_version}` : ''}`;
 }
 
@@ -226,26 +283,30 @@ async function searchOpenverse(
   const pageSize = clampLimit(options.limit, 20);
   const url = new URL('https://api.openverse.org/v1/images/');
   url.searchParams.set('q', query);
+  url.searchParams.set('mature', String(!(options.safeSearch ?? options.defaultSafeSearch ?? true)));
   url.searchParams.set('page_size', String(pageSize));
   if (options.offset) {
     url.searchParams.set('page', String(Math.floor(options.offset / pageSize) + 1));
   }
 
   const data = (await fetchJson(url, options)) as {
+    page_count?: number;
     result_count?: number;
     results?: OpenverseResult[];
   };
 
   const hits: ImageHit[] = [];
   for (const result of data.results ?? []) {
-    if (options.safeSearch !== false && result.mature) continue;
+    if (options.safeSearch === true && result.mature !== false) continue;
+    if ((options.safeSearch ?? options.defaultSafeSearch ?? true) && result.mature) continue;
     if (!result.thumbnail) continue;
     const thumbnail = normalizeThumbnailUrl(result.thumbnail);
     if (!thumbnail) continue;
     const title = truncate(result.title?.trim() || 'Untitled');
     const license = openverseLicense(result);
+    const creator = stripHtml(result.creator);
     hits.push({
-      id: result.id ? `openverse:${result.id}` : `openverse:${title}`,
+      id: result.id ? `openverse:${result.id}` : `openverse:${thumbnail}`,
       title,
       pageUrl: result.foreign_landing_url ?? result.url ?? thumbnail,
       thumbnail,
@@ -253,10 +314,46 @@ async function searchOpenverse(
       ...(result.width ? { width: result.width } : {}),
       ...(result.height ? { height: result.height } : {}),
       ...(license ? { license } : {}),
-      ...(result.creator ? { creator: truncate(result.creator, 80) } : {}),
+      ...(creator ? { creator: truncate(creator, 80) } : {}),
     });
   }
-  return { hits, total: data.result_count ?? hits.length };
+  const end = (options.offset ?? 0) + pageSize;
+  const more = data.page_count !== undefined ? end / pageSize < data.page_count
+    : data.result_count !== undefined ? end < data.result_count
+    : (data.results?.length ?? 0) >= pageSize;
+  return {
+    hits: hits.filter((hit) => matches(hit, options)),
+    total: data.result_count ?? hits.length,
+    next: more ? end : undefined,
+  };
+}
+
+// Replay a fixed window so changing offset or limit cannot reshuffle the merge.
+async function scan(
+  search: typeof searchOpenverse,
+  query: string,
+  options: ImageSearchOptions,
+  limit: number,
+): Promise<ProviderResult> {
+  const hits: ImageHit[] = [];
+  let offset = 0;
+  for (let i = 0; i < 3; i++) {
+    try {
+      options.signal?.throwIfAborted();
+      const page = await search(query, { ...options, limit, offset });
+      for (const hit of page.hits) {
+        if (!hits.some(old => sameImage(old, hit))) hits.push(hit);
+      }
+      if (page.next === undefined) return { hits, total: hits.length };
+      if (!Number.isSafeInteger(page.next) || page.next <= offset) {
+        throw new Error('Invalid provider continuation');
+      }
+      offset = page.next;
+    } catch (error) {
+      return { hits, total: hits.length, failure: error ?? new Error('Provider failed') };
+    }
+  }
+  return { hits, total: hits.length, next: offset };
 }
 
 function statusFor(
@@ -266,32 +363,34 @@ function statusFor(
   started: number,
 ): ImageProviderStatus {
   const tookMs = Math.round(performance.now() - started);
-  if (result.status === 'fulfilled') {
+  const failure = result.status === 'fulfilled' ? result.value.failure : result.reason;
+  if (result.status === 'fulfilled' && failure === undefined) {
     return { id, label, status: 'ok', count: result.value.hits.length, tookMs };
   }
-  const error = result.reason instanceof Error ? result.reason.message : String(result.reason);
-  const rateLimited = (result.reason as { status?: number } | undefined)?.status === 429;
+  const error = failure instanceof Error ? failure.message : String(failure);
+  const rateLimited = (failure as { status?: number } | undefined)?.status === 429;
   return {
     id,
     label,
     status: rateLimited ? 'rate_limited' : 'error',
-    count: 0,
+    count: result.status === 'fulfilled' ? result.value.hits.length : 0,
     error: truncate(error, 160),
     tookMs,
   };
 }
 
+function sameImage(a: ImageHit, b: ImageHit): boolean {
+  return a.id === b.id || (a.pageUrl === b.pageUrl && a.thumbnail === b.thumbnail);
+}
+
 /** Interleave by rank so one source cannot fill the whole grid. */
 function mergeHits(primary: ImageHit[], secondary: ImageHit[], limit: number): ImageHit[] {
-  const seen = new Set<string>();
   const merged: ImageHit[] = [];
   const max = Math.max(primary.length, secondary.length);
   for (let i = 0; i < max && merged.length < limit; i += 1) {
     for (const hit of [primary[i], secondary[i]]) {
       if (!hit || merged.length >= limit) continue;
-      const key = `${hit.pageUrl}|${hit.thumbnail}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      if (merged.some(old => sameImage(old, hit))) continue;
       merged.push(hit);
     }
   }
@@ -310,21 +409,35 @@ export async function searchImages(
   const started = performance.now();
   const limit = clampLimit(options.limit, 60);
   const offset = Math.max(0, options.offset ?? 0);
-  const opts = { ...options, limit, offset, safeSearch: options.safeSearch ?? true };
+  const opts = { ...options, limit, offset };
+  const filtered = options.safeSearch === true || options.license || options.creator ||
+    options.usageRights || options.minWidth || options.maxWidth || options.minHeight || options.maxHeight;
 
+  if (filtered) {
+    const deadline = AbortSignal.timeout(options.timeoutMs ?? 8_000);
+    opts.signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  }
   const wikimediaStarted = performance.now();
   const openverseStarted = performance.now();
   const [wikimedia, openverse] = await Promise.allSettled([
-    searchWikimedia(query, opts),
-    searchOpenverse(query, opts),
+    // Commons does not provide a reliable per-image maturity rating.
+    options.safeSearch === true ? { hits: [], total: 0 } as ProviderResult
+      : filtered ? scan(searchWikimedia, query, opts, 50) : searchWikimedia(query, opts),
+    filtered ? scan(searchOpenverse, query, opts, 20) : searchOpenverse(query, opts),
   ]);
   const providers: ImageProviderStatus[] = [
     statusFor('wikimedia', 'Wikimedia Commons', wikimedia, wikimediaStarted),
     statusFor('openverse', 'Openverse', openverse, openverseStarted),
   ];
+  if (options.safeSearch === true) providers.shift();
   const wikimediaHits = wikimedia.status === 'fulfilled' ? wikimedia.value.hits : [];
   const openverseHits = openverse.status === 'fulfilled' ? openverse.value.hits : [];
-  const hits = mergeHits(wikimediaHits, openverseHits, limit);
+  const merged = mergeHits(wikimediaHits, openverseHits, filtered ? Infinity : limit);
+  const hits = filtered ? merged.slice(offset, offset + limit) : merged;
+  const partial = [wikimedia, openverse].some(
+    result => result.status === 'rejected' || result.value.next !== undefined ||
+      result.value.failure !== undefined,
+  );
   const total =
     (wikimedia.status === 'fulfilled' ? wikimedia.value.total : 0) +
     (openverse.status === 'fulfilled' ? openverse.value.total : 0);
@@ -333,7 +446,9 @@ export async function searchImages(
     query,
     limit,
     offset,
-    total: total || hits.length,
+    total: filtered ? merged.length : total || hits.length,
+    totalRelation: filtered ? (partial ? 'lower-bound' : 'exact') : 'estimate',
+    ...(filtered && offset + limit < merged.length ? { nextOffset: offset + limit } : {}),
     tookMs: Math.round(performance.now() - started),
     hits,
     providers,

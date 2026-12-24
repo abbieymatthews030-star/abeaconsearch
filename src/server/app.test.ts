@@ -48,6 +48,25 @@ describe('HTTP API', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it('validates image filters and parses false without truthiness coercion', async () => {
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      Response.json(String(url).includes('commons') ? {} : {results: [{
+        creator: 'Ada', license: 'by', width: 300, mature: true, thumbnail: 'https://api.openverse.org/a',
+      }]}));
+    const base = '/api/images?q=x&';
+    for (const invalid of ['minHeight=0', 'minWidth=4&maxWidth=3', 'safeSearch=no', 'usageRights=x', 'license=x']) {
+      expect((await app.inject(base + invalid)).statusCode).toBe(400);
+    }
+    expect(mock).not.toHaveBeenCalled();
+    const url = base + 'safeSearch=false&usageRights=commercial&creator=ada&license=by&minWidth=300';
+    expect((await app.inject(url)).json().hits).toHaveLength(1);
+    expect((await app.inject(url + '&offset=1')).json()).toMatchObject({
+      offset: 1, total: 1, totalRelation: 'exact', hits: [],
+    });
+    expect((await app.inject(url + '&minHeight=1')).json().hits).toHaveLength(0);
+    expect(mock.mock.calls.some(([url]) => String(url).includes('mature=true'))).toBe(true);
+  });
+
   it('requires the admin token for writes and deployment diagnostics, but not public reads', async () => {
     const anon = { authorization: '' };
     const noToken = await app.inject({
