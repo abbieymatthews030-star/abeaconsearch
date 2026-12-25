@@ -281,7 +281,7 @@ export default {
       }
     }
 
-    const response = await env.BEACON_CONTAINER.getByName('primary').fetch(request);
+    const response = await env.BEACON_CONTAINER.getByName('primary-' + CONTAINER_REVISION).fetch(request);
     if (!cacheKey || request.method !== 'GET' || !response.ok || response.headers.has('set-cookie')) {
       return response;
     }
