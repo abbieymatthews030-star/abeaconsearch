@@ -87,6 +87,7 @@ test('deep links get page metadata, client navigation updates the URL, and unkno
   await siteNav.getByRole('button', { name: 'Privacy' }).click();
   await expect(page).toHaveURL(/\/privacy$/);
   await expect(page).toHaveTitle('Privacy · Beacon Search');
+  await expect(page.getByRole('heading', { name: 'Query logging on abeaconsearch.com' })).toBeVisible();
 
   await page.goBack();
   await expect(page).toHaveURL(/\/about$/);
@@ -335,6 +336,9 @@ test('a slow earlier search never overwrites a newer one', async ({ page }) => {
   });
 
   await page.goto('/');
+  const warning = page.getByText(/logs submitted queries/i);
+  await expect(page.locator('.search--home')).toBeVisible();
+  await expect(warning).toHaveCount(0);
   await submitSearch(page, 'alpha');
   const spinner = page.getByRole('search').locator('.search-button__spinner');
   await expect(spinner).toBeVisible();
@@ -342,6 +346,7 @@ test('a slow earlier search never overwrites a newer one', async ({ page }) => {
   await submitSearch(page, 'beta');
 
   await expect(page.getByText('BETA RESULT')).toBeVisible();
+  await expect(warning).toHaveCount(0);
   await expect(spinner).toHaveCount(0);
   await page.waitForTimeout(1800);
   await expect(page.getByText('ALPHA RESULT')).toHaveCount(0);

@@ -1264,10 +1264,6 @@ function SearchView({
     </form>
   );
 
-  const loggingNotice = (
-    <small>ABeaconSearch logs submitted queries for 30 days. Avoid sensitive details. <a href="/privacy">Privacy</a></small>
-  );
-
   if (showReady) {
     return (
       <section className="search search--home" data-search-intent={result?.intent}>
@@ -1277,7 +1273,6 @@ function SearchView({
           </div>
           <h1 className="hero__brand">{siteName}</h1>
           {searchForm}
-          {loggingNotice}
           <p className="hero__hint">
             {torMode ? 'Tor mode on · directory links remain visible if SOCKS is offline' : 'No account required'}
           </p>
@@ -1293,7 +1288,6 @@ function SearchView({
       data-search-synthesis={currentResult?.synthesis}
     >
       {searchForm}
-      {loggingNotice}
 
       {error && (
         <p className="notice notice--error">
